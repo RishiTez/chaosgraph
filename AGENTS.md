@@ -220,7 +220,7 @@ br-tool/client/            React UI
 tutorial/                  standalone learning page; not part of the product
 ```
 
-Note: the workspace folders do not yet have their own package.json files; root `npm install` fails until they exist.
+Note: every workspace has its own package.json; the shop service folders contain only package.json until their own steps add code.
 
 ## 9. Resolved design gaps
 
@@ -233,7 +233,8 @@ Decided on 2026-12-16; already reflected above.
 
 ## 10. Conventions and constraints
 
-- Node.js, CommonJS or ESM chosen once for the whole repo; Express for every server; React (Vite) for the UI; MongoDB via mongoose in the BR tool only.
+- Module style: ESM everywhere (`"type": "module"` in every package.json); tests run with `node --test` (`node:test`).
+- Node.js; Express for every server; React (Create React App) for the UI; MongoDB via mongoose in the BR tool only.
 - Service-to-service calls only through `serviceClient.callService` with a literal service name. No other HTTP client in services, or the analyzer misses the edge.
 - Core functions stay pure and deterministic so they can be unit-tested against the shop fixture and the cyclic fixture.
 - Every fault auto-expires; REVERT always runs.
