@@ -1,0 +1,17 @@
+{
+  "name": "@chaosgraph/service-gateway",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "main": "index.js",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "start": "node index.js"
+  },
+  "dependencies": {
+    "@chaosgraph/shared": "*",
+    "express": "^5.3.0"
+  }
+}
