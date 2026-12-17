@@ -1,1 +1,159 @@
-# chaosgraph
+# ChaosGraph
+
+ChaosGraph answers one question about a microservice system: **"If this service fails in this way, what else breaks, and was our prediction right?"**
+
+It does this by comparing three views of the same dependency graph:
+
+1. **Code**: edges found by static analysis (AST) of the services' source.
+2. **Intent**: edges, and whether each is hard or soft, declared in each service's `manifest.json`.
+3. **Behavior**: what actually happened when a fault was injected into the running system.
+
+The repository holds a dummy shop (8 real Express processes) and the blast-radius (BR) tool that attacks it: it injects a fault, watches the shop's health every second, and compares the observed damage with the damage it predicted from the graph.
+
+## Screenshots
+
+A `kill` fault on `db`, during the HOLD phase (red = DOWN, amber = DEGRADED, green = HEALTHY; solid edge = hard dependency, dashed = soft):
+
+![Live run](docs/screenshots/live-run.png)
+
+After the run: the timeline scrubber, the replayed graph, and the resilience summary with predicted versus observed blast radius. The red rows are real mismatches between prediction and observation, which is the point of the tool:
+
+![Finished run](docs/screenshots/finished-run.png)
+
+## Architecture
+
+```
+BR tool (Express + MongoDB + plain React)
+  analyzer (AST)                  -> code edges, cycles, drift
+  experiment runner               -> contains the Chaos Monkey; owns record start/stop
+  health poller + load generator  -> samples tagged {experimentId, phase}
+  UI                              -> graph colored by state over time, timeline, reports
+        | GET /health, POST /chaos            | reads services/*/ source
+Dummy shop: 8 real Express processes
+```
+
+Edge convention everywhere: **A -> B means "A depends on B".**
+
+| Service | Port | Depends on |
+|---|---|---|
+| gateway | 4000 | admin, browse, cart (soft each; at least one must be up) |
+| admin | 4001 | db (hard) |
+| browse | 4002 | db (hard); recommender, cache (soft) |
+| cart | 4003 | payment (hard), db (hard) |
+| payment | 4004 | db (hard) |
+| recommender | 4005 | cache (hard) |
+| cache | 4006 | db (hard) |
+| db | 4007 | none (in-memory store) |
+
+Every service exposes `GET /health` (computed from a 10 s sliding window of real request outcomes) and `POST /chaos` (set or clear a fault). Services call each other only through `shared/serviceClient`, with a literal service name, which is what lets the analyzer find the edge.
+
+Layout:
+
+```
+shared/                 serviceClient, chaosMiddleware, health, thresholds
+services/<name>/        the 8 shop services (index.js, manifest.json)
+scripts/shop.js         launcher for the shop
+br-tool/server/src/     core/ (pure functions), analyzer/, runner/, routes/, models/, config/
+br-tool/client/         plain React 18 UI, no build step, served by the BR server
+AGENTS.md               design decisions (the source of truth)
+```
+
+## Run it
+
+Requirements: Node.js 20 or newer, and a MongoDB you can reach (local or Atlas).
+
+```sh
+npm install
+```
+
+**1. Start the shop** (8 services on ports 4000 to 4007; Ctrl+C stops them all):
+
+```sh
+npm run shop
+```
+
+**2. Start the BR tool** in a second terminal (API and UI on port 4100):
+
+```sh
+MONGO_URI=mongodb://127.0.0.1:27017/chaosgraph npm start --workspace @chaosgraph/br-server
+```
+
+Then open <http://localhost:4100>. `MONGO_URI` is required; the server refuses to start without it. Other settings are in `br-tool/server/.env.example` (`PORT`, `CORS_ORIGINS`, `SERVICES_PATH`) and can also be set through `POLL_INTERVAL_MS`, `BASELINE_MS`, `HOLD_MS` and `RECOVERY_MAX_MS`.
+
+In the UI:
+
+1. Press **Analyze** to scan the services' source and fill the cycle and drift panels.
+2. Pick a target service, a fault type and an intensity, then **Start**. The graph recolors from live health samples as the run moves through BASELINE, INJECT, HOLD, REVERT and RECOVERY.
+3. When the run is done, scrub the timeline and read the resilience summary.
+
+The API lives under `/api`: `GET /api/graph`, `POST /api/analyze`, `POST /api/experiments` (`{target, faultType, intensity}`; 409 if a hard cycle exists or a run is active), `GET /api/experiments`, `GET /api/experiments/:id`, `POST /api/experiments/:id/abort`.
+
+## Faults
+
+Faults are applied by the target service's own middleware and auto-expire (default TTL 60 s). REVERT runs in a `finally` path, so a crash or abort never leaves a fault active.
+
+| Fault | Behavior | Intensity |
+|---|---|---|
+| kill | Destroy incoming sockets and fail `/health`. | ignored |
+| overload | Each request burns CPU for `intensity * 300 ms`; in-flight requests above a cap get 503. | multiplier |
+| fault injection | HTTP 500 with probability `intensity`. | 0..1 |
+| packet loss | With probability `intensity`, hang or reset the connection so callers time out. | 0..1 |
+
+## State rules
+
+States are `HEALTHY`, `DEGRADED`, `DOWN`. All thresholds live in `shared/thresholds.js`.
+
+**Predicted state.** For each service, dependencies first:
+
+1. DOWN if any hard dependency is DOWN, or every member of a redundancy group is DOWN.
+2. Else DEGRADED if any hard dependency is DEGRADED, or any soft dependency is DOWN.
+3. A DEGRADED soft dependency does not propagate (one slow cache must not yellow the whole graph).
+4. Else HEALTHY.
+
+The target's own state under a fault comes from the expected metrics (kill: unreachable; fault injection and packet loss: errorRate = intensity; overload: p95 = intensity * 300 ms) passed through the same classifier used for observation. The final state is the worse of that and the state derived from dependencies.
+
+**Observed state** (from the 1 s health poller):
+
+1. DOWN if unreachable or errorRate >= 50%.
+2. Else DEGRADED if errorRate >= 5%, or p95 >= 500 ms, or any soft dependency reports errorRate >= 50%.
+3. Else HEALTHY.
+
+**Cycles** are found by DFS and reported as exact paths. A cycle with any hard edge is an error and blocks experiments; a soft-only cycle is a warning. **Drift** is any disagreement between code, manifest and observed behavior: an undeclared dependency, a stale declaration, or a declared type that behavior contradicts.
+
+## Tests
+
+Tests use `node --test`.
+
+```sh
+npm test                  # shared modules
+npm run test:shop         # smoke test: starts the real shop and checks propagation
+```
+
+BR tool tests need a MongoDB (the unit tests do not, but the integration tests do), and they must run one file at a time because several of them start the shop on ports 4000 to 4007:
+
+```sh
+MONGO_URI=mongodb://127.0.0.1:27017/chaosgraph_test \
+  npm test --workspace @chaosgraph/br-server -- --test-concurrency=1
+```
+
+Without `MONGO_URI`, the two Mongo-backed test files fail with a clear message and everything else passes. Coverage: a unit test for every pure core function (run against the shop fixture and a deliberately cyclic fixture), integration tests for the runner, poller, load generator and models, one test per fault type, API tests, and client tests for the graph, panels and timeline.
+
+## Known limits
+
+- Single host: all processes run on one machine.
+- Faults are simulated at the HTTP layer (including packet loss), not the network layer.
+- The `db` service is an in-memory store; the shop does not use MongoDB. MongoDB is used by the BR tool only.
+- Observed edge types depend on traffic exercising each route. A dependency that no synthetic flow touches can show as "not affected" even when the prediction says it should be. The screenshot above shows this: with short phase durations, the observed blast radius of a `db` kill did not include `cache`, `payment` and `recommender`, while the prediction did.
+- Redundancy groups (gateway's any-of) cannot be learned from single kills; that needs a combined kill, which is not built.
+- The discovery run (killing each service in turn to infer edge types) is a stretch goal and is not part of this version.
+- If the shop launcher is killed with SIGKILL it cannot clean up, and its children keep running until stopped by hand.
+
+## How Code0 was used
+
+<!-- To be filled in by the author from real use: 3 to 5 activities. -->
+
+### Activity 1
+
+### Activity 2
+
+### Activity 3
