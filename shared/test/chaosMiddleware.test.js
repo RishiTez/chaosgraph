@@ -1,9 +1,10 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import express from 'express';
+import { execFile } from 'node:child_process';
 import { mountHealth } from '@chaosgraph/shared/health.js';
 import { createServiceClient } from '@chaosgraph/shared/serviceClient.js';
-import { mountChaos, faultHandlers } from '@chaosgraph/shared/chaosMiddleware.js';
+import { mountChaos, faultHandlers, OVERLOAD_MAX_IN_FLIGHT } from '@chaosgraph/shared/chaosMiddleware.js';
 
 // Throwaway stub services on ephemeral ports. The real shop is never started.
 const servers = [];
@@ -191,7 +192,7 @@ test('mountChaos rejects a bad app, clock, random or handlers', () => {
 });
 
 test('faultHandlers ships exactly the fault types implemented so far', () => {
-  assert.deepEqual(Object.keys(faultHandlers).sort(), ['fault', 'kill', 'packetLoss']);
+  assert.deepEqual(Object.keys(faultHandlers).sort(), ['fault', 'kill', 'overload', 'packetLoss']);
 });
 
 test('a new type needs only one registry entry', async () => {
@@ -321,4 +322,78 @@ test('packetLoss expires with its TTL', async () => {
   assert.equal((await tryGet(stub, '/ok')).reset, true);
   stub.clock.advance(5001);
   assert.equal((await tryGet(stub, '/ok')).status, 200);
+});
+
+// --- overload ---
+
+async function timedGet(stub, path) {
+  const t0 = performance.now();
+  const r = await fetch(stub.base + path);
+  await r.arrayBuffer();
+  return { status: r.status, ms: performance.now() - t0 };
+}
+
+const p95 = (xs) => [...xs].sort((a, b) => a - b)[Math.ceil(xs.length * 0.95) - 1];
+
+// The load must come from another process: in-process clients share the server's busy event loop,
+// so their requests would arrive one at a time and the in-flight count would never build up.
+function loadFromChild(url, n) {
+  const script = `
+    const [url, n] = [process.argv[1], Number(process.argv[2])];
+    const one = async () => { const t0 = performance.now(); const r = await fetch(url); await r.arrayBuffer(); return { status: r.status, ms: performance.now() - t0 }; };
+    Promise.all(Array.from({ length: n }, one)).then((rs) => console.log(JSON.stringify(rs)));
+  `;
+  return new Promise((resolve, reject) => {
+    execFile(process.execPath, ['-e', script, url, String(n)], (err, stdout) => (err ? reject(err) : resolve(JSON.parse(stdout))));
+  });
+}
+
+test('overload at intensity 2 under concurrency: p95 passes 500 ms and the cap yields 503s', async () => {
+  const stub = await startStub();
+  assert.equal((await stub.post({ type: 'overload', intensity: 2, ttlSec: 60 })).status, 200);
+  const n = OVERLOAD_MAX_IN_FLIGHT + 8;
+  const results = await loadFromChild(`${stub.base}/ok`, n);
+  const ok = results.filter((r) => r.status === 200);
+  const rejected = results.filter((r) => r.status === 503);
+  assert.ok(rejected.length >= 1, `expected some 503s, got ${rejected.length}`);
+  assert.equal(ok.length + rejected.length, n);
+  assert.ok(p95(ok.map((r) => r.ms)) > 500, `p95 ${p95(ok.map((r) => r.ms))}`);
+});
+
+test('overload: /health and /chaos are exempt from the cap', async () => {
+  const stub = await startStub();
+  await stub.post({ type: 'overload', intensity: 1, ttlSec: 60 });
+  const burst = Array.from({ length: OVERLOAD_MAX_IN_FLIGHT + 4 }, () => timedGet(stub, '/ok'));
+  const health = await Promise.all(Array.from({ length: 5 }, () => timedGet(stub, '/health')));
+  for (const h of health) assert.equal(h.status, 200);
+  assert.equal((await stub.post({ type: 'overload', intensity: 1, ttlSec: 60 })).status, 200);
+  await Promise.all(burst);
+});
+
+test('overload: the in-flight counter is released, so the cap does not stick after a burst', async () => {
+  const stub = await startStub();
+  await stub.post({ type: 'overload', intensity: 0.5, ttlSec: 60 });
+  await Promise.all(Array.from({ length: OVERLOAD_MAX_IN_FLIGHT + 4 }, () => timedGet(stub, '/ok')));
+  const after = await Promise.all(Array.from({ length: OVERLOAD_MAX_IN_FLIGHT }, () => timedGet(stub, '/ok')));
+  assert.ok(after.every((r) => r.status === 200), 'no 503 once the burst has drained');
+});
+
+test('overload: latency returns to normal after the TTL', async () => {
+  const stub = await startStub();
+  await stub.post({ type: 'overload', intensity: 2, ttlSec: 5 });
+  const slow = await timedGet(stub, '/ok');
+  assert.ok(slow.ms >= 550, `slow ${slow.ms}`);
+  stub.clock.advance(5001);
+  const fast = await timedGet(stub, '/ok');
+  assert.equal(fast.status, 200);
+  assert.ok(fast.ms < 200, `fast ${fast.ms}`);
+});
+
+test('overload: invalid intensity is rejected', async () => {
+  const stub = await startStub();
+  for (const intensity of [-1, 11, 'x']) {
+    const bad = await stub.post({ type: 'overload', intensity });
+    assert.equal(bad.status, 400);
+    assert.equal(bad.body.error.code, 'INVALID_INTENSITY');
+  }
 });

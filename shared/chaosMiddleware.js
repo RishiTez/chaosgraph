@@ -12,6 +12,25 @@ import express from 'express';
 
 export const DEFAULT_TTL_SEC = 60;
 
+// Overload (AGENTS.md 3.2) tuning. Each request burns intensity * OVERLOAD_MS_PER_INTENSITY of CPU.
+// Requests in flight above OVERLOAD_MAX_IN_FLIGHT are answered 503 without burning CPU.
+// The cap is 8: with the busy loop serialising work on the one event loop, the 8th queued request
+// waits for 7 others, which is enough to push p95 well past the 500 ms threshold without
+// letting an unbounded queue build up. Intensity above 10 (3 s per request) is rejected.
+export const OVERLOAD_MS_PER_INTENSITY = 300;
+export const OVERLOAD_MAX_IN_FLIGHT = 8;
+export const OVERLOAD_MAX_INTENSITY = 10;
+
+// In-flight counters, one per app so two services in one process never share a cap.
+const inFlightByApp = new WeakMap();
+
+// Synchronous CPU burn for `ms` milliseconds on the monotonic clock (not the injected now(),
+// which tests freeze).
+function burnCpu(ms) {
+  const end = performance.now() + ms;
+  while (performance.now() < end) { /* busy */ }
+}
+
 // Paths the gate never faults, so the runner can always revert and poll (AGENTS.md 3.1).
 // Exception: a handler with faultsHealth: true (kill) also takes /health down; /chaos stays exempt always.
 const EXEMPT_PATHS = new Set(['/health', '/chaos']);
@@ -79,6 +98,36 @@ export const faultHandlers = {
       }
       if (random() < 0.5) req.socket.destroy();
       // else: hang. Neither respond nor call next().
+    },
+  },
+  // Overload (AGENTS.md 3.2): each request burns CPU for intensity * 300 ms; requests in flight
+  // above OVERLOAD_MAX_IN_FLIGHT get 503. The burn is deferred with setImmediate so concurrent
+  // requests are all counted in flight while they queue behind the busy event loop. The counter
+  // decrements exactly once per request, on whichever of "finish" or "close" comes first.
+  overload: {
+    defaultIntensity: 1,
+    validateIntensity: (v) => isFiniteNumber(v) && v >= 0 && v <= OVERLOAD_MAX_INTENSITY,
+    apply({ req, res, next, fault }) {
+      const key = req.app ?? req.socket.server ?? inFlightByApp;
+      const count = inFlightByApp.get(key) ?? 0;
+      if (count >= OVERLOAD_MAX_IN_FLIGHT) {
+        res.status(503).json(errorBody('CHAOS_OVERLOAD', 'service overloaded'));
+        return;
+      }
+      inFlightByApp.set(key, count + 1);
+      let released = false;
+      const release = () => {
+        if (released) return;
+        released = true;
+        inFlightByApp.set(key, Math.max(0, (inFlightByApp.get(key) ?? 1) - 1));
+      };
+      res.once('finish', release);
+      res.once('close', release);
+      setImmediate(() => {
+        if (res.destroyed || res.writableEnded) return; // caller already gone: skip the burn
+        burnCpu(fault.intensity * OVERLOAD_MS_PER_INTENSITY);
+        next();
+      });
     },
   },
 };
