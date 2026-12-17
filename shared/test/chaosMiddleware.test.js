@@ -41,7 +41,7 @@ async function startStub({ clock = fakeClock(), random = () => 0.99, handlers } 
     const r = await fetch(`${base}/chaos`, init);
     return { status: r.status, body: await r.json() };
   };
-  return { get, post, clock, chaos };
+  return { get, post, clock, chaos, base };
 }
 
 // --- done-when cases ---
@@ -143,7 +143,7 @@ test('a new POST replaces the active fault', async () => {
 // --- validation ---
 
 const invalid = [
-  ['unsupported type', { type: 'kill' }, 'UNSUPPORTED_FAULT_TYPE'],
+  ['unsupported type', { type: 'packetloss' }, 'UNSUPPORTED_FAULT_TYPE'],
   ['missing type with other keys', { intensity: 1 }, 'UNSUPPORTED_FAULT_TYPE'],
   ['intensity above 1', { type: 'fault', intensity: 1.5 }, 'INVALID_INTENSITY'],
   ['negative intensity', { type: 'fault', intensity: -0.1 }, 'INVALID_INTENSITY'],
@@ -189,8 +189,8 @@ test('mountChaos rejects a bad app, clock, random or handlers', () => {
   assert.throws(() => mountChaos(app, { handlers: null }), TypeError);
 });
 
-test('faultHandlers ships exactly the fault type in this step', () => {
-  assert.deepEqual(Object.keys(faultHandlers), ['fault']);
+test('faultHandlers ships exactly the fault types implemented so far', () => {
+  assert.deepEqual(Object.keys(faultHandlers).sort(), ['fault', 'kill']);
 });
 
 test('a new type needs only one registry entry', async () => {
@@ -206,4 +206,50 @@ test('a new type needs only one registry entry', async () => {
   assert.equal((await stub.post({ type: 'teapot' })).status, 200);
   assert.equal((await stub.get('/ok')).status, 418);
   assert.equal((await stub.get('/health')).status, 200);
+});
+
+// --- kill ---
+
+// Resolves {reset: true} when the connection fails, else {status}.
+async function tryGet(stub, path) {
+  try {
+    const r = await fetch(stub.base + path);
+    return { reset: false, status: r.status };
+  } catch {
+    return { reset: true };
+  }
+}
+
+test('kill: ordinary requests are reset and /health is unreachable', async () => {
+  const stub = await startStub();
+  const set = await stub.post({ type: 'kill', ttlSec: 5 });
+  assert.equal(set.status, 200);
+  assert.equal((await tryGet(stub, '/ok')).reset, true);
+  assert.equal((await tryGet(stub, '/health')).reset, true);
+});
+
+test('kill: intensity is ignored', async () => {
+  const stub = await startStub();
+  const set = await stub.post({ type: 'kill', intensity: 0, ttlSec: 5 });
+  assert.equal(set.status, 200);
+  assert.equal((await tryGet(stub, '/ok')).reset, true);
+});
+
+test('kill: POST /chaos still works and clearing restores service', async () => {
+  const stub = await startStub();
+  await stub.post({ type: 'kill', ttlSec: 5 });
+  assert.equal((await tryGet(stub, '/ok')).reset, true);
+  const cleared = await stub.post({});
+  assert.equal(cleared.status, 200);
+  assert.equal((await tryGet(stub, '/ok')).status, 200);
+  assert.equal((await tryGet(stub, '/health')).status, 200);
+});
+
+test('kill: after the TTL both /ok and /health work again', async () => {
+  const stub = await startStub();
+  await stub.post({ type: 'kill', ttlSec: 5 });
+  assert.equal((await tryGet(stub, '/health')).reset, true);
+  stub.clock.advance(5001);
+  assert.equal((await tryGet(stub, '/ok')).status, 200);
+  assert.equal((await tryGet(stub, '/health')).status, 200);
 });

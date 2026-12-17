@@ -13,6 +13,7 @@ import express from 'express';
 export const DEFAULT_TTL_SEC = 60;
 
 // Paths the gate never faults, so the runner can always revert and poll (AGENTS.md 3.1).
+// Exception: a handler with faultsHealth: true (kill) also takes /health down; /chaos stays exempt always.
 const EXEMPT_PATHS = new Set(['/health', '/chaos']);
 
 const isFiniteNumber = (v) => typeof v === 'number' && Number.isFinite(v);
@@ -24,16 +25,30 @@ function errorBody(code, message) {
 /**
  * Registry of fault types. Each entry:
  *   defaultIntensity       used when the POST omits intensity
+ *   faultsHealth?          true when this fault also takes /health down (kill only); such a gate
+ *                          runs ahead of every other route so it also pre-empts a /health route
+ *                          mounted earlier
  *   validateIntensity(v)   true when v is acceptable for this type
  *   apply({ req, res, next, fault, random })
  *                          must either end the response or call next(); never both
  * @type {Record<string, {
  *   defaultIntensity: number,
+ *   faultsHealth?: boolean,
  *   validateIntensity: (v: unknown) => boolean,
  *   apply: (ctx: { req: object, res: object, next: Function, fault: { type: string, intensity: number, expiresAt: number }, random: () => number }) => void,
  * }>}
  */
 export const faultHandlers = {
+  // Kill (AGENTS.md 3.2): the service looks dead. The socket is destroyed so callers see a reset,
+  // and /health fails the same way so the poller reads "unreachable". Intensity is ignored.
+  kill: {
+    defaultIntensity: 1,
+    faultsHealth: true,
+    validateIntensity: () => true,
+    apply({ req }) {
+      req.socket.destroy();
+    },
+  },
   // HTTP 500 with probability `intensity` (AGENTS.md 3.2). random() is in [0, 1), so
   // intensity 0 never fails and intensity 1 always fails.
   fault: {
@@ -126,12 +141,31 @@ export function mountChaos(app, { now = () => Date.now(), random = Math.random, 
     },
   );
 
+  // Gate for ordinary faults: runs after mountHealth's timing middleware so injected failures
+  // are counted in the health window. Skips faults that take /health down (handled by the kill gate).
   app.use((req, res, next) => {
     if (EXEMPT_PATHS.has(req.path)) return next();
     const fault = current();
-    if (fault === null) return next();
+    if (fault === null || handlers[fault.type].faultsHealth) return next();
     return handlers[fault.type].apply({ req, res, next, fault: { ...fault }, random });
   });
+
+  // Gate for faults that also fail /health. mountHealth registers GET /health before this runs,
+  // so this layer is moved to the front of the router stack; otherwise /health would answer first.
+  // A killed service records nothing, so skipping the timing middleware loses no information.
+  if (Object.values(handlers).some((h) => h.faultsHealth)) {
+    const stack = app.router?.stack;
+    if (!Array.isArray(stack)) {
+      throw new TypeError('mountChaos: handlers with faultsHealth need an Express 5 app (app.router.stack)');
+    }
+    app.use((req, res, next) => {
+      if (req.path === '/chaos') return next();
+      const fault = current();
+      if (fault === null || !handlers[fault.type].faultsHealth) return next();
+      return handlers[fault.type].apply({ req, res, next, fault: { ...fault }, random });
+    });
+    stack.unshift(stack.pop());
+  }
 
   return {
     getActive() {
