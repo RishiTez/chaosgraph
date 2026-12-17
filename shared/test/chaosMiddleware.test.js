@@ -1,0 +1,209 @@
+import { test, after } from 'node:test';
+import assert from 'node:assert/strict';
+import express from 'express';
+import { mountHealth } from '@chaosgraph/shared/health.js';
+import { mountChaos, faultHandlers } from '@chaosgraph/shared/chaosMiddleware.js';
+
+// Throwaway stub services on ephemeral ports. The real shop is never started.
+const servers = [];
+after(async () => {
+  await Promise.all(servers.map((s) => new Promise((resolve) => s.close(resolve))));
+});
+
+function fakeClock(start = 1_000_000) {
+  let t = start;
+  return { now: () => t, advance: (d) => (t += d) };
+}
+
+const manifest = { name: 'stub', port: 4999, dependsOn: [], groups: [] };
+
+async function startStub({ clock = fakeClock(), random = () => 0.99, handlers } = {}) {
+  const app = express();
+  // Documented mount order: health first, then chaos, then shop routes.
+  mountHealth(app, { manifest, dependencyStats: () => ({}), now: clock.now });
+  const chaos = mountChaos(app, { now: clock.now, random, ...(handlers ? { handlers } : {}) });
+  app.get('/ok', (req, res) => res.json({ ok: true }));
+  const server = await new Promise((resolve) => {
+    const s = app.listen(0, '127.0.0.1', () => resolve(s));
+  });
+  servers.push(server);
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const get = async (path) => {
+    const r = await fetch(base + path);
+    return { status: r.status, body: await r.json() };
+  };
+  const post = async (body, { raw = false } = {}) => {
+    const init = { method: 'POST' };
+    if (body !== undefined) {
+      init.headers = { 'content-type': 'application/json' };
+      init.body = raw ? body : JSON.stringify(body);
+    }
+    const r = await fetch(`${base}/chaos`, init);
+    return { status: r.status, body: await r.json() };
+  };
+  return { get, post, clock, chaos };
+}
+
+// --- done-when cases ---
+
+test('fault intensity 1: every normal route returns 500 while active', async () => {
+  const stub = await startStub();
+  const set = await stub.post({ type: 'fault', intensity: 1, ttlSec: 5 });
+  assert.equal(set.status, 200);
+  for (let i = 0; i < 10; i++) {
+    const r = await stub.get('/ok');
+    assert.equal(r.status, 500);
+    assert.equal(r.body.error.code, 'CHAOS_FAULT');
+  }
+});
+
+test('/health answers 200 on every call while the fault is active', async () => {
+  const stub = await startStub();
+  await stub.post({ type: 'fault', intensity: 1, ttlSec: 5 });
+  for (let i = 0; i < 5; i++) {
+    await stub.get('/ok');
+    const h = await stub.get('/health');
+    assert.equal(h.status, 200);
+    assert.equal(h.body.service, 'stub');
+  }
+});
+
+test('service recovers by itself once ttlSec has passed, with no clearing call', async () => {
+  const stub = await startStub();
+  await stub.post({ type: 'fault', intensity: 1, ttlSec: 5 });
+  stub.clock.advance(4_999);
+  assert.equal((await stub.get('/ok')).status, 500);
+  stub.clock.advance(1);
+  assert.equal((await stub.get('/ok')).status, 200);
+  assert.equal(stub.chaos.getActive(), null);
+});
+
+test('intensity 0 never fails, even when random returns its lowest value', async () => {
+  const stub = await startStub({ random: () => 0 });
+  const set = await stub.post({ type: 'fault', intensity: 0, ttlSec: 5 });
+  assert.equal(set.status, 200);
+  for (let i = 0; i < 20; i++) assert.equal((await stub.get('/ok')).status, 200);
+});
+
+test('POST /chaos with an empty body clears an active fault immediately', async () => {
+  const stub = await startStub();
+  await stub.post({ type: 'fault', intensity: 1, ttlSec: 60 });
+  assert.equal((await stub.get('/ok')).status, 500);
+  const cleared = await stub.post(undefined);
+  assert.equal(cleared.status, 200);
+  assert.deepEqual(cleared.body, { active: null });
+  assert.equal((await stub.get('/ok')).status, 200);
+});
+
+test('POST /chaos with {} also clears', async () => {
+  const stub = await startStub();
+  await stub.post({ type: 'fault', intensity: 1 });
+  assert.equal((await stub.post({})).status, 200);
+  assert.equal((await stub.get('/ok')).status, 200);
+});
+
+test('/chaos is never faulted: a second POST succeeds under an intensity 1 fault', async () => {
+  const stub = await startStub();
+  await stub.post({ type: 'fault', intensity: 1, ttlSec: 60 });
+  const again = await stub.post({ type: 'fault', intensity: 0, ttlSec: 60 });
+  assert.equal(again.status, 200);
+  assert.equal((await stub.get('/ok')).status, 200);
+});
+
+// --- defaults ---
+
+test('default intensity is 0.5: random 0.49 fails, 0.5 passes', async () => {
+  let r = 0.49;
+  const stub = await startStub({ random: () => r });
+  const set = await stub.post({ type: 'fault' });
+  assert.equal(set.body.active.intensity, 0.5);
+  assert.equal((await stub.get('/ok')).status, 500);
+  r = 0.5;
+  assert.equal((await stub.get('/ok')).status, 200);
+});
+
+test('default ttl is 60 s: alive at 59.9 s, expired at 60 s', async () => {
+  const stub = await startStub({ random: () => 0 });
+  const start = stub.clock.now();
+  const set = await stub.post({ type: 'fault', intensity: 1 });
+  assert.equal(set.body.active.expiresAt, start + 60_000);
+  stub.clock.advance(59_900);
+  assert.equal((await stub.get('/ok')).status, 500);
+  stub.clock.advance(100);
+  assert.equal((await stub.get('/ok')).status, 200);
+});
+
+test('a new POST replaces the active fault', async () => {
+  const stub = await startStub();
+  await stub.post({ type: 'fault', intensity: 1, ttlSec: 60 });
+  await stub.post({ type: 'fault', intensity: 0.25, ttlSec: 10 });
+  assert.equal(stub.chaos.getActive().intensity, 0.25);
+});
+
+// --- validation ---
+
+const invalid = [
+  ['unsupported type', { type: 'kill' }, 'UNSUPPORTED_FAULT_TYPE'],
+  ['missing type with other keys', { intensity: 1 }, 'UNSUPPORTED_FAULT_TYPE'],
+  ['intensity above 1', { type: 'fault', intensity: 1.5 }, 'INVALID_INTENSITY'],
+  ['negative intensity', { type: 'fault', intensity: -0.1 }, 'INVALID_INTENSITY'],
+  ['string intensity', { type: 'fault', intensity: '1' }, 'INVALID_INTENSITY'],
+  ['zero ttl', { type: 'fault', ttlSec: 0 }, 'INVALID_TTL'],
+  ['negative ttl', { type: 'fault', ttlSec: -5 }, 'INVALID_TTL'],
+  ['non-numeric ttl', { type: 'fault', ttlSec: 'soon' }, 'INVALID_TTL'],
+  ['array body', [1, 2], 'INVALID_BODY'],
+  ['string body', 'hi', 'INVALID_BODY'],
+];
+for (const [name, body, code] of invalid) {
+  test(`400 ${code} for ${name}, and no fault becomes active`, async () => {
+    const stub = await startStub();
+    const r = await stub.post(body);
+    assert.equal(r.status, 400);
+    assert.equal(r.body.error.code, code);
+    assert.equal(stub.chaos.getActive(), null);
+  });
+}
+
+test('400 INVALID_BODY for malformed JSON', async () => {
+  const stub = await startStub();
+  const r = await stub.post('{not json', { raw: true });
+  assert.equal(r.status, 400);
+  assert.equal(r.body.error.code, 'INVALID_BODY');
+});
+
+test('a rejected POST leaves the previous fault untouched', async () => {
+  const stub = await startStub();
+  await stub.post({ type: 'fault', intensity: 1, ttlSec: 60 });
+  assert.equal((await stub.post({ type: 'fault', intensity: 7 })).status, 400);
+  assert.equal(stub.chaos.getActive().intensity, 1);
+});
+
+// --- construction and extensibility ---
+
+test('mountChaos rejects a bad app, clock, random or handlers', () => {
+  const app = express();
+  assert.throws(() => mountChaos(null), TypeError);
+  assert.throws(() => mountChaos({}), TypeError);
+  assert.throws(() => mountChaos(app, { now: 5 }), TypeError);
+  assert.throws(() => mountChaos(app, { random: 'x' }), TypeError);
+  assert.throws(() => mountChaos(app, { handlers: null }), TypeError);
+});
+
+test('faultHandlers ships exactly the fault type in this step', () => {
+  assert.deepEqual(Object.keys(faultHandlers), ['fault']);
+});
+
+test('a new type needs only one registry entry', async () => {
+  const handlers = {
+    ...faultHandlers,
+    teapot: {
+      defaultIntensity: 1,
+      validateIntensity: (v) => Number.isFinite(v),
+      apply: ({ res }) => res.status(418).json({ teapot: true }),
+    },
+  };
+  const stub = await startStub({ handlers });
+  assert.equal((await stub.post({ type: 'teapot' })).status, 200);
+  assert.equal((await stub.get('/ok')).status, 418);
+  assert.equal((await stub.get('/health')).status, 200);
+});

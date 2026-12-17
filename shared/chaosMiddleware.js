@@ -1,0 +1,146 @@
+// Chaos middleware (AGENTS.md 3.1, 3.2). Holds ONE active fault {type, intensity, expiresAt}.
+//   POST /chaos {type, intensity?, ttlSec?}  sets it; an empty body clears it.
+//   Every other inbound request is passed to the active fault's handler until it expires.
+// Expiry is checked on each request against the injected now(), so there is no timer to leak
+// and a fault can never outlive its TTL. /health and /chaos are never faulted.
+//
+// Mount order: mountHealth(app, ...) first, then mountChaos(app, ...), then the shop routes.
+// Adding a fault type (kill, packet loss, overload) means adding ONE entry to faultHandlers;
+// nothing else in this file changes.
+
+import express from 'express';
+
+export const DEFAULT_TTL_SEC = 60;
+
+// Paths the gate never faults, so the runner can always revert and poll (AGENTS.md 3.1).
+const EXEMPT_PATHS = new Set(['/health', '/chaos']);
+
+const isFiniteNumber = (v) => typeof v === 'number' && Number.isFinite(v);
+
+function errorBody(code, message) {
+  return { error: { code, message } };
+}
+
+/**
+ * Registry of fault types. Each entry:
+ *   defaultIntensity       used when the POST omits intensity
+ *   validateIntensity(v)   true when v is acceptable for this type
+ *   apply({ req, res, next, fault, random })
+ *                          must either end the response or call next(); never both
+ * @type {Record<string, {
+ *   defaultIntensity: number,
+ *   validateIntensity: (v: unknown) => boolean,
+ *   apply: (ctx: { req: object, res: object, next: Function, fault: { type: string, intensity: number, expiresAt: number }, random: () => number }) => void,
+ * }>}
+ */
+export const faultHandlers = {
+  // HTTP 500 with probability `intensity` (AGENTS.md 3.2). random() is in [0, 1), so
+  // intensity 0 never fails and intensity 1 always fails.
+  fault: {
+    defaultIntensity: 0.5,
+    validateIntensity: (v) => isFiniteNumber(v) && v >= 0 && v <= 1,
+    apply({ res, next, fault, random }) {
+      if (random() < fault.intensity) {
+        res.status(500).json(errorBody('CHAOS_FAULT', 'injected fault'));
+        return;
+      }
+      next();
+    },
+  },
+};
+
+/**
+ * Add POST /chaos and the fault gate to an Express-style app.
+ * @param {{ use: Function, post: Function }} app
+ * @param {{
+ *   now?: () => number,
+ *   random?: () => number,
+ *   handlers?: typeof faultHandlers,
+ * }} [options] now() is epoch milliseconds (wall clock); random() returns a number in [0, 1).
+ * @returns {{ getActive: () => ({ type: string, intensity: number, expiresAt: number } | null) }}
+ */
+export function mountChaos(app, { now = () => Date.now(), random = Math.random, handlers = faultHandlers } = {}) {
+  if (!app || typeof app.use !== 'function' || typeof app.post !== 'function') {
+    throw new TypeError('mountChaos: app must provide use() and post()');
+  }
+  if (typeof now !== 'function') throw new TypeError('mountChaos: now must be a function');
+  if (typeof random !== 'function') throw new TypeError('mountChaos: random must be a function');
+  if (typeof handlers !== 'object' || handlers === null || Array.isArray(handlers)) {
+    throw new TypeError('mountChaos: handlers must be an object keyed by fault type');
+  }
+
+  let active = null;
+
+  // Clear and report the active fault, honouring expiry. Called on every read of `active`.
+  function current() {
+    if (active !== null && active.expiresAt <= now()) active = null;
+    return active;
+  }
+
+  function reject(res, code, message) {
+    return res.status(400).json(errorBody(code, message));
+  }
+
+  app.post(
+    '/chaos',
+    express.json(),
+    (req, res) => {
+      const body = req.body;
+
+      // Express 5 leaves req.body undefined when nothing was sent.
+      if (body === undefined || (isPlainObject(body) && Object.keys(body).length === 0)) {
+        active = null;
+        return res.status(200).json({ active: null });
+      }
+      if (!isPlainObject(body)) return reject(res, 'INVALID_BODY', 'body must be a JSON object');
+
+      const { type } = body;
+      if (typeof type !== 'string' || !Object.hasOwn(handlers, type)) {
+        return reject(
+          res,
+          'UNSUPPORTED_FAULT_TYPE',
+          `type must be one of: ${Object.keys(handlers).join(', ')}`,
+        );
+      }
+      const handler = handlers[type];
+
+      const intensity = body.intensity === undefined ? handler.defaultIntensity : body.intensity;
+      if (!handler.validateIntensity(intensity)) {
+        return reject(res, 'INVALID_INTENSITY', `intensity ${JSON.stringify(body.intensity)} is not valid for type '${type}'`);
+      }
+
+      const ttlSec = body.ttlSec === undefined ? DEFAULT_TTL_SEC : body.ttlSec;
+      if (!isFiniteNumber(ttlSec) || ttlSec <= 0) {
+        return reject(res, 'INVALID_TTL', 'ttlSec must be a finite number greater than 0');
+      }
+
+      active = { type, intensity, expiresAt: now() + ttlSec * 1000 };
+      return res.status(200).json({ active: { ...active } });
+    },
+    // Malformed JSON from express.json(): same error shape, active fault left untouched.
+    (err, req, res, next) => {
+      if (err && err.type && String(err.type).startsWith('entity.')) {
+        return reject(res, 'INVALID_BODY', 'body must be valid JSON');
+      }
+      return next(err);
+    },
+  );
+
+  app.use((req, res, next) => {
+    if (EXEMPT_PATHS.has(req.path)) return next();
+    const fault = current();
+    if (fault === null) return next();
+    return handlers[fault.type].apply({ req, res, next, fault: { ...fault }, random });
+  });
+
+  return {
+    getActive() {
+      const fault = current();
+      return fault === null ? null : { ...fault };
+    },
+  };
+}
+
+function isPlainObject(v) {
+  return typeof v === 'object' && v !== null && !Array.isArray(v);
+}
