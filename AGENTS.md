@@ -14,7 +14,7 @@ The product answers one question about a microservice system: **"If this service
 
 ## 2. Expected end result
 
-A reviewer clones the repo, runs one command to start 8 real Express services and the BR tool, opens the UI and can:
+A reviewer clones the repo, runs one command to start 8 real Express services and the BR tool, opens the UI (plain React served by the BR server, no build step) and can:
 
 - See the service graph (nodes colored by state, solid edges = hard, dashed = soft), with a cycle panel and a drift panel.
 - Pick a target service, a fault type and an intensity, and launch an experiment.
@@ -28,7 +28,7 @@ Plus: unit tests for every pure core function, an integration test for the runne
 ## 3. The three sub-systems
 
 ```
-BR tool (Express + MongoDB + React)
+BR tool (Express + MongoDB + plain React)
   analyzer (AST)                  -> code edges, cycles, drift
   experiment runner               -> contains the Chaos Monkey; owns record start/stop
   health poller + load generator  -> samples tagged {experimentId, phase}
@@ -217,7 +217,7 @@ br-tool/server/src/
   models/                  mongoose models (section 5)
   config/                  BR tool settings (ports, Mongo URI, phase durations); not thresholds
 br-tool/server/tests/      unit, integration and fault tests
-br-tool/client/            React UI
+br-tool/client/            plain React 18 UI (index.html, src/*.js as browser ES modules, no JSX, no bundler); served statically by the BR server, which also serves React's UMD builds under /vendor
 tutorial/                  standalone learning page; not part of the product
 ```
 
@@ -235,7 +235,7 @@ Decided on 2026-12-16; already reflected above.
 ## 10. Conventions and constraints
 
 - Module style: ESM everywhere (`"type": "module"` in every package.json); tests run with `node --test` (`node:test`).
-- Node.js; Express for every server; React (Create React App) for the UI; MongoDB via mongoose in the BR tool only.
+- Node.js; Express for every server; plain React 18 for the UI (UMD builds from br-tool/server's react and react-dom, `React.createElement` aliased as `h`, no JSX, no Vite/Webpack/Babel/CRA), served by the BR Express server so the API and UI share one origin; MongoDB via mongoose in the BR tool only.
 - Service-to-service calls only through `serviceClient.callService` with a literal service name. No other HTTP client in services, or the analyzer misses the edge.
 - Core functions stay pure and deterministic so they can be unit-tested against the shop fixture and the cyclic fixture.
 - Every fault auto-expires; REVERT always runs.
