@@ -1,0 +1,6 @@
+{
+  "name": "admin",
+  "port": 4001,
+  "dependsOn": [{ "service": "db", "type": "hard" }],
+  "groups": []
+}

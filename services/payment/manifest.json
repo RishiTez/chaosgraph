@@ -1,0 +1,6 @@
+{
+  "name": "payment",
+  "port": 4004,
+  "dependsOn": [{ "service": "db", "type": "hard" }],
+  "groups": []
+}

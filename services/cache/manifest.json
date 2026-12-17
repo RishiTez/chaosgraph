@@ -1,0 +1,6 @@
+{
+  "name": "cache",
+  "port": 4006,
+  "dependsOn": [{ "service": "db", "type": "hard" }],
+  "groups": []
+}
