@@ -1,0 +1,6 @@
+{
+  "name": "db",
+  "port": 4007,
+  "dependsOn": [],
+  "groups": []
+}
