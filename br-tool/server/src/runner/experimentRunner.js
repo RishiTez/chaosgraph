@@ -402,7 +402,11 @@ export async function startExperiment({ target, faultType, intensity, ttlSec, ..
       await load.stop();
       await poller.stop();
     },
-    allHealthy: () => latestTick.length > 0 && latestTick.every((s) => s.state === 'HEALTHY'),
+    // Only a tick tagged RECOVERY counts: a tick that began during REVERT but probed after the
+    // fault cleared would otherwise end RECOVERY with no RECOVERY samples recorded.
+    allHealthy: () =>
+      latestTick.length > 0 &&
+      latestTick.every((s) => s.phase === PHASES.RECOVERY && s.state === 'HEALTHY'),
   });
 
   const done = (async () => {
