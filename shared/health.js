@@ -1,5 +1,13 @@
 // Sliding-window recorder (AGENTS.md 3.1). Every health number comes out of one of these.
 // No Express, no I/O, no clock reads: the caller injects now().
+// mountHealth (below) wires a recorder and the deep GET /health onto an Express-style app.
+
+import {
+  DOWN_ERROR_RATE,
+  DEGRADED_ERROR_RATE,
+  DEGRADED_P95_MS,
+  SOFT_DEP_DOWN_ERROR_RATE,
+} from './thresholds.js';
 
 // Window length in milliseconds. Not a classification threshold, so it is not in thresholds.js.
 export const WINDOW_MS = 10_000;
@@ -93,4 +101,116 @@ export function createRecorder({ now, windowMs = WINDOW_MS } = {}) {
   }
 
   return { record, stats, size };
+}
+
+const isFiniteNumber = (v) => typeof v === 'number' && Number.isFinite(v);
+
+/**
+ * The state rule of AGENTS.md 4.3, identical to core classifyHealth. Only soft dependencies
+ * count; a hard dependency's failure already shows up in this service's own errorRate.
+ * @param {{ errorRate: number, p95Ms: number, deps: Record<string, { errorRate: number }>, softDeps: Set<string> }} input
+ * @returns {'HEALTHY' | 'DEGRADED' | 'DOWN'}
+ */
+export function computeState({ errorRate, p95Ms, deps, softDeps } = {}) {
+  if (!isFiniteNumber(errorRate)) throw new TypeError('computeState: errorRate must be a finite number');
+  if (!isFiniteNumber(p95Ms)) throw new TypeError('computeState: p95Ms must be a finite number');
+  if (typeof deps !== 'object' || deps === null || Array.isArray(deps)) {
+    throw new TypeError('computeState: deps must be an object');
+  }
+  if (!(softDeps instanceof Set)) throw new TypeError('computeState: softDeps must be a Set');
+
+  if (errorRate >= DOWN_ERROR_RATE) return 'DOWN';
+  if (errorRate >= DEGRADED_ERROR_RATE || p95Ms >= DEGRADED_P95_MS) return 'DEGRADED';
+  for (const name of softDeps) {
+    const dep = deps[name];
+    if (dep && dep.errorRate >= SOFT_DEP_DOWN_ERROR_RATE) return 'DEGRADED';
+  }
+  return 'HEALTHY';
+}
+
+/**
+ * Names of the dependencies a manifest declares as soft (AGENTS.md 4.4).
+ * Throws TypeError on a malformed manifest or an edge type other than 'hard' | 'soft'.
+ * @param {{ name: string, dependsOn: Array<{ service: string, type: 'hard' | 'soft' }> }} manifest
+ * @returns {Set<string>}
+ */
+export function softDependencies(manifest) {
+  if (typeof manifest !== 'object' || manifest === null) {
+    throw new TypeError('manifest must be an object');
+  }
+  if (typeof manifest.name !== 'string' || manifest.name === '') {
+    throw new TypeError('manifest.name must be a non-empty string');
+  }
+  if (!Array.isArray(manifest.dependsOn)) {
+    throw new TypeError('manifest.dependsOn must be an array');
+  }
+  const soft = new Set();
+  for (const edge of manifest.dependsOn) {
+    if (typeof edge !== 'object' || edge === null || typeof edge.service !== 'string' || edge.service === '') {
+      throw new TypeError('manifest.dependsOn entries need a non-empty string service');
+    }
+    if (edge.type !== 'hard' && edge.type !== 'soft') {
+      throw new TypeError(`manifest dependency '${edge.service}' has type ${String(edge.type)}; expected 'hard' or 'soft'`);
+    }
+    if (edge.type === 'soft') soft.add(edge.service);
+  }
+  return soft;
+}
+
+// Paths the timing middleware never records: polling /health must not change errorRate,
+// and /chaos is control traffic, not shop traffic (AGENTS.md 3.1).
+const UNTIMED_PATHS = new Set(['/health', '/chaos']);
+
+/**
+ * Add inbound request timing and the deep GET /health to an Express-style app.
+ * Mount this BEFORE the chaos middleware so /health is never faulted.
+ * A request is a failure when it finishes with status >= 500; 4xx is a client error, not a service fault.
+ * @param {{ use: Function, get: Function }} app
+ * @param {{
+ *   manifest: object,
+ *   dependencyStats: () => Record<string, { ok: boolean, errorRate: number }>,
+ *   inbound?: ReturnType<typeof createRecorder>,
+ *   now?: () => number,
+ * }} options
+ * @returns {{ inbound: ReturnType<typeof createRecorder> }}
+ */
+export function mountHealth(app, { manifest, dependencyStats, inbound, now = () => performance.now() } = {}) {
+  if (!app || typeof app.use !== 'function' || typeof app.get !== 'function') {
+    throw new TypeError('mountHealth: app must provide use() and get()');
+  }
+  const softDeps = softDependencies(manifest); // validates the manifest at mount time
+  if (typeof dependencyStats !== 'function') {
+    throw new TypeError('mountHealth: dependencyStats must be a function');
+  }
+  if (typeof now !== 'function') throw new TypeError('mountHealth: now must be a function');
+  const recorder = inbound ?? createRecorder({ now });
+  if (typeof recorder.record !== 'function' || typeof recorder.stats !== 'function') {
+    throw new TypeError('mountHealth: inbound must be a recorder from createRecorder');
+  }
+
+  app.use((req, res, next) => {
+    if (UNTIMED_PATHS.has(req.path)) return next();
+    const startedAt = now();
+    res.once('finish', () => {
+      recorder.record(res.statusCode < 500, Math.max(0, now() - startedAt));
+    });
+    return next();
+  });
+
+  app.get('/health', (req, res) => {
+    const { errorRate, p95Ms } = recorder.stats();
+    const deps = {};
+    for (const [name, stat] of Object.entries(dependencyStats())) {
+      deps[name] = { ok: stat.ok, errorRate: stat.errorRate };
+    }
+    res.json({
+      service: manifest.name,
+      state: computeState({ errorRate, p95Ms, deps, softDeps }),
+      errorRate,
+      p95Ms,
+      deps,
+    });
+  });
+
+  return { inbound: recorder };
 }
