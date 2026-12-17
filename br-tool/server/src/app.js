@@ -12,6 +12,9 @@ const CLIENT_DIR = fileURLToPath(new URL('../../client/', import.meta.url));
 // React's package exports map hides umd/, so locate each package root via its main entry.
 const umd = (pkg, file) => path.join(path.dirname(require.resolve(pkg)), 'umd', file);
 
+// The repo may be cloned under a dot-directory (e.g. ~/.local); sendFile would 404 on it by default.
+const SEND_OPTS = { dotfiles: 'allow' };
+
 export function createApp(config, deps = {}) {
   const app = express();
   app.disable('x-powered-by');
@@ -19,9 +22,9 @@ export function createApp(config, deps = {}) {
   app.use(cors({ origin: config.corsOrigins }));
   app.use(express.json({ limit: '100kb' }));
 
-  app.get('/vendor/react.development.js', (_req, res) => res.sendFile(umd('react', 'react.development.js')));
+  app.get('/vendor/react.development.js', (_req, res) => res.sendFile(umd('react', 'react.development.js'), SEND_OPTS));
   app.get('/vendor/react-dom.development.js', (_req, res) =>
-    res.sendFile(umd('react-dom', 'react-dom.development.js')),
+    res.sendFile(umd('react-dom', 'react-dom.development.js'), SEND_OPTS),
   );
   app.use('/api', apiRouter(config, deps));
 
