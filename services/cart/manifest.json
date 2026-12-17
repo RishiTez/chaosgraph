@@ -1,0 +1,9 @@
+{
+  "name": "cart",
+  "port": 4003,
+  "dependsOn": [
+    { "service": "payment", "type": "hard" },
+    { "service": "db", "type": "hard" }
+  ],
+  "groups": []
+}

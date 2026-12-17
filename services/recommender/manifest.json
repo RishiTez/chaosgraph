@@ -1,0 +1,6 @@
+{
+  "name": "recommender",
+  "port": 4005,
+  "dependsOn": [{ "service": "cache", "type": "hard" }],
+  "groups": []
+}
