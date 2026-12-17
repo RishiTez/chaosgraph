@@ -183,6 +183,7 @@ No I/O, no Mongo, no HTTP, no clock reads. Each is one file, unit-tested.
 | `classifyHealth(sample)` | HEALTHY / DEGRADED / DOWN |
 | `inferEdgeType(observations)` | hard / soft per edge |
 | `computeDrift(code, manifest, observed)` | drift list |
+| `faultToState(fault)` | the target's own predicted state under a fault (4.3a), via `classifyHealth` |
 
 Graph shape passed to core: `{nodes: [name], edges: [{from, to, type}], groups: {service: [[member, ...]]}}`.
 
