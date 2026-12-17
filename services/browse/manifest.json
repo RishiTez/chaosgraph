@@ -1,0 +1,10 @@
+{
+  "name": "browse",
+  "port": 4002,
+  "dependsOn": [
+    { "service": "db", "type": "hard" },
+    { "service": "recommender", "type": "soft" },
+    { "service": "cache", "type": "soft" }
+  ],
+  "groups": []
+}
