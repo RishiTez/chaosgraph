@@ -2,6 +2,7 @@ import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import express from 'express';
 import { mountHealth } from '@chaosgraph/shared/health.js';
+import { createServiceClient } from '@chaosgraph/shared/serviceClient.js';
 import { mountChaos, faultHandlers } from '@chaosgraph/shared/chaosMiddleware.js';
 
 // Throwaway stub services on ephemeral ports. The real shop is never started.
@@ -190,7 +191,7 @@ test('mountChaos rejects a bad app, clock, random or handlers', () => {
 });
 
 test('faultHandlers ships exactly the fault types implemented so far', () => {
-  assert.deepEqual(Object.keys(faultHandlers).sort(), ['fault', 'kill']);
+  assert.deepEqual(Object.keys(faultHandlers).sort(), ['fault', 'kill', 'packetLoss']);
 });
 
 test('a new type needs only one registry entry', async () => {
@@ -252,4 +253,72 @@ test('kill: after the TTL both /ok and /health work again', async () => {
   stub.clock.advance(5001);
   assert.equal((await tryGet(stub, '/ok')).status, 200);
   assert.equal((await tryGet(stub, '/health')).status, 200);
+});
+
+// --- packetLoss ---
+
+// A caller built on the real serviceClient, pointed at a stub's ephemeral port.
+function callerFor(stub, timeoutMs) {
+  const port = Number(new URL(stub.base).port);
+  return createServiceClient({ resolvePort: () => port, timeoutMs });
+}
+
+test('packetLoss at intensity 1: every caller times out at about 1 s and failures are recorded', async () => {
+  // random 0.99: always lost (0.99 < 1), and the second draw (>= 0.5) picks hang, not reset.
+  const stub = await startStub({ random: () => 0.99 });
+  assert.equal((await stub.post({ type: 'packetLoss', intensity: 1, ttlSec: 30 })).status, 200);
+  const client = callerFor(stub); // default 1000 ms timeout
+  const started = Date.now();
+  const results = await Promise.all(
+    Array.from({ length: 5 }, () => client.callService('stub', '/ok').then(() => null, (e) => e)),
+  );
+  const elapsed = Date.now() - started;
+  for (const e of results) {
+    assert.equal(e?.kind, 'timeout');
+    assert.ok(e.durationMs >= 900 && e.durationMs < 1500, `duration ${e.durationMs}`);
+  }
+  assert.ok(elapsed >= 900 && elapsed < 2000, `elapsed ${elapsed}`);
+  const stats = client.dependencyStats().stub;
+  assert.equal(stats.count, 5);
+  assert.equal(stats.errorRate, 1);
+  assert.equal(stats.ok, false);
+});
+
+test('packetLoss at intensity 1 with the reset branch: callers fail with a network error', async () => {
+  const stub = await startStub({ random: () => 0.1 }); // lost, then < 0.5 picks reset
+  await stub.post({ type: 'packetLoss', intensity: 1, ttlSec: 30 });
+  const client = callerFor(stub, 300);
+  const err = await client.callService('stub', '/ok').then(() => null, (e) => e);
+  assert.equal(err?.kind, 'network');
+  assert.equal(client.dependencyStats().stub.errorRate, 1);
+});
+
+test('packetLoss at 0.5: about half of the callers fail, /health is unaffected', async () => {
+  const stub = await startStub({ random: Math.random });
+  await stub.post({ type: 'packetLoss', intensity: 0.5, ttlSec: 30 });
+  const client = callerFor(stub, 300);
+  const n = 80;
+  const results = await Promise.all(
+    Array.from({ length: n }, () => client.callService('stub', '/ok').then(() => 'ok', () => 'fail')),
+  );
+  const rate = results.filter((r) => r === 'fail').length / n;
+  assert.ok(rate > 0.25 && rate < 0.75, `failure rate ${rate}`);
+  for (let i = 0; i < 10; i++) assert.equal((await stub.get('/health')).status, 200);
+});
+
+test('packetLoss at intensity 0 never loses a request; invalid intensity is rejected', async () => {
+  const stub = await startStub({ random: () => 0 });
+  await stub.post({ type: 'packetLoss', intensity: 0, ttlSec: 30 });
+  assert.equal((await tryGet(stub, '/ok')).status, 200);
+  const bad = await stub.post({ type: 'packetLoss', intensity: 1.5 });
+  assert.equal(bad.status, 400);
+  assert.equal(bad.body.error.code, 'INVALID_INTENSITY');
+});
+
+test('packetLoss expires with its TTL', async () => {
+  const stub = await startStub({ random: () => 0.1 });
+  await stub.post({ type: 'packetLoss', intensity: 1, ttlSec: 5 });
+  assert.equal((await tryGet(stub, '/ok')).reset, true);
+  stub.clock.advance(5001);
+  assert.equal((await tryGet(stub, '/ok')).status, 200);
 });

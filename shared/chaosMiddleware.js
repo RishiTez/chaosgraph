@@ -62,6 +62,25 @@ export const faultHandlers = {
       next();
     },
   },
+  // Packet loss (AGENTS.md 3.2): with probability `intensity` the request is lost, so the caller
+  // never gets an answer and hits its own 1 s timeout (serviceClient records that as an error).
+  // A lost request is either hung (no response is ever written) or reset (socket destroyed),
+  // chosen by a second random() draw. Draws: one for loss, one only when the request is lost.
+  // README note: this is simulated at the HTTP layer inside the process. No OS-level packet
+  // tooling (tc, netem, iptables) is used, and real packet loss would also affect /health.
+  // A hung request holds no timer; it ends when the caller aborts and closes the socket.
+  packetLoss: {
+    defaultIntensity: 0.5,
+    validateIntensity: (v) => isFiniteNumber(v) && v >= 0 && v <= 1,
+    apply({ req, next, fault, random }) {
+      if (random() >= fault.intensity) {
+        next();
+        return;
+      }
+      if (random() < 0.5) req.socket.destroy();
+      // else: hang. Neither respond nor call next().
+    },
+  },
 };
 
 /**
