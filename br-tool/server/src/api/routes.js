@@ -4,7 +4,11 @@ import { scanServices } from '../analyzer/scanServices.js';
 import { buildGraph } from '../core/buildGraph.js';
 import { findCycles } from '../core/findCycles.js';
 import { computeDrift } from '../core/computeDrift.js';
-import { GraphSnapshot } from '../models/index.js';
+import mongoose from 'mongoose';
+import { GraphSnapshot, Experiment, Sample } from '../models/index.js';
+import { FAULT_TYPES } from '../models/experiment.js';
+import { startExperiment, ExperimentBlockedError } from '../runner/experimentRunner.js';
+import { loadTargets } from '../runner/healthPoller.js';
 import { HttpError } from '../middleware/httpError.js';
 
 // Default persistence: the GraphSnapshot model. Injectable so the route can be tested without Mongo.
@@ -80,6 +84,138 @@ export function analyzerRouter({ servicesPath, store = mongoStore }) {
       const latest = await store.latest();
       if (!latest) throw new HttpError(404, 'No graph snapshot yet; run POST /analyze first');
       res.json(toResponse(latest));
+    }),
+  );
+
+  return router;
+}
+
+// Default experiment persistence. Extends the runner's store ({create, update, insertSamples})
+// with the reads the API needs. Injectable so the routes can be tested without Mongo.
+const mongoExperimentStore = {
+  create: async (doc) => (await Experiment.create(doc)).toObject(),
+  update: async (id, patch) => {
+    await Experiment.updateOne({ _id: id }, { $set: patch });
+  },
+  insertSamples: async (docs) => {
+    await Sample.insertMany(docs);
+  },
+  list: async () => Experiment.find().sort({ startedAt: -1, _id: -1 }).lean(),
+  get: async (id) => (mongoose.isValidObjectId(id) ? Experiment.findById(id).lean() : null),
+  samples: async (id) => Sample.find({ experimentId: id }).sort({ t: 1 }).lean(),
+};
+
+const ZERO_TO_ONE_FAULTS = new Set(['fault-injection', 'packet-loss']);
+
+// Validates the POST /experiments body. Returns {target, faultType, intensity?} or throws 400.
+function parseStartBody(body, knownTargets) {
+  if (body === null || typeof body !== 'object' || Array.isArray(body)) {
+    throw new HttpError(400, 'Request body must be a JSON object');
+  }
+  const { target, faultType, intensity, ...extra } = body;
+  const unknownKeys = Object.keys(extra);
+  if (unknownKeys.length > 0) throw new HttpError(400, `Unknown field(s): ${unknownKeys.join(', ')}`);
+  if (typeof target !== 'string' || !knownTargets.includes(target)) {
+    throw new HttpError(400, `target must be one of: ${knownTargets.join(', ')}`);
+  }
+  if (!FAULT_TYPES.includes(faultType)) {
+    throw new HttpError(400, `faultType must be one of: ${FAULT_TYPES.join(', ')}`);
+  }
+  if (intensity !== undefined) {
+    if (typeof intensity !== 'number' || !Number.isFinite(intensity) || intensity < 0) {
+      throw new HttpError(400, 'intensity must be a non-negative number');
+    }
+    if (ZERO_TO_ONE_FAULTS.has(faultType) && intensity > 1) {
+      throw new HttpError(400, `intensity for ${faultType} must be between 0 and 1`);
+    }
+  }
+  return { target, faultType, intensity };
+}
+
+/**
+ * Experiment routes. Handlers stay thin: the runner owns the run.
+ * In: {servicesPath, durations, store?, runOptions?}. runOptions are extra startExperiment
+ * dependencies (targets, analyze, gatewayUrl, fetchFn, ...), for tests. store is
+ * {create, update, insertSamples, list, get(id), samples(id)}.
+ * POST /experiments            {target, faultType, intensity?} -> 202 {id}
+ *                              400 bad input; 409 hard cycle or a run already active.
+ * GET  /experiments            -> 200 [experiment]
+ * GET  /experiments/:id        -> 200 experiment + samples; 404 unknown id.
+ * POST /experiments/:id/abort  -> 200 experiment once REVERT has finished; 404 unknown;
+ *                              409 if that run is not active.
+ * One run at a time per process: the active handle is held in memory.
+ */
+export function experimentRouter({ servicesPath, durations, pollIntervalMs, store = mongoExperimentStore, runOptions = {} }) {
+  if (typeof servicesPath !== 'string' || servicesPath === '') {
+    throw new Error('experimentRouter: servicesPath must be a non-empty string');
+  }
+  if (!durations) throw new Error('experimentRouter: durations is required');
+  const servicesDir = path.resolve(servicesPath);
+  const router = Router();
+  let active = null; // {id, abort, done}; set synchronously so two requests cannot both start
+
+  router.post(
+    '/experiments',
+    wrap(async (req, res) => {
+      const targets = runOptions.targets ?? loadTargets(servicesDir);
+      const input = parseStartBody(req.body, targets.map((t) => t.name));
+      if (active) throw new HttpError(409, `Experiment ${active.id} is already running`);
+      active = { id: null }; // reserve the slot while the pre-check runs
+      let run;
+      try {
+        run = await startExperiment({
+          ...input,
+          servicesDir,
+          durations,
+          pollIntervalMs,
+          store,
+          ...runOptions,
+        });
+      } catch (err) {
+        active = null;
+        if (err instanceof ExperimentBlockedError) throw new HttpError(409, err.message);
+        if (err instanceof TypeError) throw new HttpError(400, err.message);
+        throw err;
+      }
+      const handle = { id: String(run.experimentId), abort: run.abort, done: run.done };
+      active = handle;
+      run.done
+        .catch((err) => console.error(`experiment ${handle.id} failed:`, err))
+        .finally(() => {
+          if (active === handle) active = null;
+        });
+      res.status(202).json({ id: handle.id });
+    }),
+  );
+
+  router.get(
+    '/experiments',
+    wrap(async (_req, res) => {
+      res.json(await store.list());
+    }),
+  );
+
+  router.get(
+    '/experiments/:id',
+    wrap(async (req, res) => {
+      const experiment = await store.get(req.params.id);
+      if (!experiment) throw new HttpError(404, `Experiment not found: ${req.params.id}`);
+      res.json({ ...experiment, samples: await store.samples(experiment._id) });
+    }),
+  );
+
+  router.post(
+    '/experiments/:id/abort',
+    wrap(async (req, res) => {
+      const experiment = await store.get(req.params.id);
+      if (!experiment) throw new HttpError(404, `Experiment not found: ${req.params.id}`);
+      const handle = active;
+      if (!handle || handle.id !== String(experiment._id)) {
+        throw new HttpError(409, `Experiment ${req.params.id} is not running`);
+      }
+      handle.abort();
+      await handle.done.catch(() => {}); // REVERT has finished once done settles
+      res.json(await store.get(req.params.id));
     }),
   );
 
