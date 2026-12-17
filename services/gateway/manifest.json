@@ -1,0 +1,10 @@
+{
+  "name": "gateway",
+  "port": 4000,
+  "dependsOn": [
+    { "service": "admin", "type": "soft" },
+    { "service": "browse", "type": "soft" },
+    { "service": "cart", "type": "soft" }
+  ],
+  "groups": [{ "requireAtLeastOne": ["admin", "browse", "cart"] }]
+}
