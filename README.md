@@ -10,6 +10,10 @@ It does this by comparing three views of the same dependency graph:
 
 The repository holds a dummy shop (8 real Express processes) and the blast-radius (BR) tool that attacks it: it injects a fault, watches the shop's health every second, and compares the observed damage with the damage it predicted from the graph.
 
+## Demo video
+
+[Watch the video demonstration](https://github.com/RishiTez/chaosgraph/releases/download/demo-video/chaosgraph-demo.mp4) (MP4, 25 minutes, 90 MB).
+
 ## Screenshots
 
 The BR tool during the HOLD phase of a `kill` fault on `db` (red = DOWN, amber = DEGRADED, green = HEALTHY; solid edge = hard dependency, dashed = soft):
