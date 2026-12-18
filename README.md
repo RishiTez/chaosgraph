@@ -12,7 +12,7 @@ The repository holds a dummy shop (8 real Express processes) and the blast-radiu
 
 **Documentation:** [rishitez.github.io/chaosgraph](https://rishitez.github.io/chaosgraph/) (architecture, every module, the HTTP API and the tests).
 
-**Contents:** [Features](#features-and-functionality) · [Technologies](#technologies-used) · [Architecture](#application-architecture) · [Setup](#setup-and-installation) · [Running](#running-the-application) · [Screenshots and demo](#screenshots-and-demonstration) · [AI development experience](#ai-development-experience) · [Code0 tasks](#tasks-where-code0-was-used) · [Known limits](#known-limits)
+**Contents:** [Features](#features-and-functionality) · [Technologies](#technologies-used) · [Architecture](#application-architecture) · [Setup](#setup-and-installation) · [Running](#running-the-application) · [MCP server](#mcp-server) · [Screenshots and demo](#screenshots-and-demonstration) · [AI development experience](#ai-development-experience) · [Code0 tasks](#tasks-where-code0-was-used) · [Known limits](#known-limits)
 
 ## Features and functionality
 
@@ -22,6 +22,7 @@ The repository holds a dummy shop (8 real Express processes) and the blast-radiu
 - **Timeline scrubber** to replay the recorded samples after a run.
 - **Resilience summary**: affected services, time to impact, time to recover, and predicted versus observed blast radius.
 - **Storefront** at `/shop` that shows what a user of the shop would see while a fault is active.
+- **MCP server** that lets an AI agent query the graph, predict failures and read past experiments, read-only (see [MCP server](#mcp-server)).
 
 ### Faults
 
@@ -64,6 +65,7 @@ The target's own state under a fault comes from the expected metrics (kill: unre
 | Database | MongoDB through Mongoose (BR tool only) |
 | Frontend | React 18 (UMD builds, no JSX, no build step), served by the BR server |
 | Static analysis | `acorn` and `acorn-walk` |
+| AI agent interface | Model Context Protocol (`@modelcontextprotocol/sdk`, `zod`) over stdio |
 | Testing | `node:test` and `supertest` |
 
 ## Application architecture
@@ -76,6 +78,9 @@ BR tool (Express + MongoDB + plain React)
   UI                              -> graph colored by state over time, timeline, reports
         | GET /health, POST /chaos            | reads services/*/ source
 Dummy shop: 8 real Express processes
+
+AI agent <-- stdio --> MCP server (separate process, read-only)
+                         reads services/*/ source; GETs past runs from the BR tool API
 ```
 
 Edge convention everywhere: **A -> B means "A depends on B".**
@@ -99,7 +104,8 @@ Layout:
 shared/                 serviceClient, chaosMiddleware, health, thresholds
 services/<name>/        the 8 shop services (index.js, manifest.json)
 scripts/shop.js         launcher for the shop
-br-tool/server/src/     core/ (pure functions), analyzer/, runner/, routes/, models/, config/
+br-tool/server/src/     core/ (pure functions), analyzer/, runner/, routes/, models/, config/, mcp/
+.mcp.json               registers the MCP server with MCP clients such as Claude Code
 br-tool/client/         plain React 18 UI, no build step, served by the BR server
 br-tool/shop/           the storefront at /shop, same style as the client
 AGENTS.md               design decisions (the source of truth)
@@ -152,6 +158,43 @@ Products and admin refresh every 3 s (not while the tab is hidden); the cart and
 | fault-injection `browse`, 0.5 | The product list fails on some refreshes and recovers on others. |
 
 The storefront's requests are real shop traffic, so they are counted in the services' health windows during an experiment. The volume is small next to the load generator's (under 1 request per second per open tab, against about 6), but close the tab for a run whose numbers you want undisturbed.
+
+### MCP server
+
+`br-tool/server/src/mcp/` lets an AI agent analyze the system over the [Model Context Protocol](https://modelcontextprotocol.io). It speaks MCP over **stdio**: the client starts it as a child process. It is not an HTTP endpoint and listens on no port. It is **read-only**: it cannot inject faults, start or abort experiments, or write to MongoDB.
+
+**Connect.** Run `npm install`, then start Claude Code from the repository root; it reads `.mcp.json` and asks you to approve the `chaosgraph` server:
+
+```json
+{
+  "mcpServers": {
+    "chaosgraph": { "command": "node", "args": ["br-tool/server/src/mcp/index.js"] }
+  }
+}
+```
+
+Other clients run the same command, with an absolute path to `index.js` if they do not start in the repository root. Two environment variables are optional: `SERVICES_PATH` (directory to analyze, default the repository's `services/`) and `BR_URL` (BR tool origin, default `http://127.0.0.1:4100`).
+
+**Graph tools.** These read the source and manifests from disk on every call and need neither MongoDB, the shop nor the BR tool.
+
+| Tool | Arguments | Returns |
+|---|---|---|
+| `get_dependency_graph` | none | `services`, `edges` (`from`, `to`, `type`, `inCode`, `inManifest`), `redundancyGroups`, `evaluationOrder` (dependencies first), `unordered` (stuck on a cycle), `edgeConvention`, scanner `warnings` |
+| `check_graph` | none | `cycles` (`path`, `severity`), `blocksExperiments`, `drift` (code against manifests only, as `driftScope` says), `warnings` |
+| `inspect_service` | `service` | the service's `dependsOn` and `dependents`, `ownRedundancyGroups`, `memberOfGroups`, `blastRadius` (everything that depends on it, directly or not) |
+| `predict_failure` | `faults`: one or more `{service, type, intensity?}`, at most one per service | `targets` (each with its `ownState`), `affected`, `predicted` (`service`, `state`, `reason`) |
+| `rank_critical_services` | none | `ranking`, worst first: per service `killedState`, `down`, `degraded`, `downCount`, `degradedCount`; `basis` |
+
+`type` is `kill`, `overload`, `fault-injection` or `packet-loss`. `intensity` is a probability from 0 to 1 for the last two (default 0.5), is required for `overload` (a multiplier; about 1.7 or more degrades) and is ignored for `kill`. `predict_failure` and `rank_critical_services` are static predictions: nothing is injected. When a cycle leaves services without an evaluation order, both also return `undefined` (those services) and a `note`.
+
+**Experiment tools.** These `GET` the BR tool's API, so the BR tool must be running, with its MongoDB (`npm start` starts both). Reading past runs does not need the shop; creating runs does, and is done in the UI or the HTTP API.
+
+| Tool | Arguments | Returns |
+|---|---|---|
+| `list_experiments` | `limit?` (1 to 100, default 10) | `total` and the newest `experiments`: `id`, `target`, `faultType`, `intensity`, `status`, `phase`, `startedAt`, `endedAt`, `predicted`, `observed` |
+| `get_experiment` | `id` (24 hex characters, from `list_experiments`) | the run's fields above, `sampleCount`, `comparison` (`matched`, `unexpected`, `missed`), `timeToImpactSec`, `timeToRecoverSec`, and `affected`: per service `worstState` and both times. While the run is in progress `observed` and `comparison` are `null`. Raw samples are never returned |
+
+Invalid arguments, unknown services and an unreachable BR tool come back as tool errors with a message. More in [br-tool/server/src/mcp/README.md](br-tool/server/src/mcp/README.md).
 
 ### Tests
 

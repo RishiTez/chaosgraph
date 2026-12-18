@@ -11,6 +11,7 @@ import { buildGraph } from '../core/buildGraph.js';
 import { findCycles } from '../core/findCycles.js';
 import { predictStates } from '../core/predictStates.js';
 import { faultToState } from '../core/faultToState.js';
+import { FAULT_NAMES, defaultIntensity } from '../core/faultNames.js';
 import { Experiment, Sample } from '../models/index.js';
 import { createHealthPoller, loadTargets } from './healthPoller.js';
 import { createLoadGenerator } from './loadGenerator.js';
@@ -177,14 +178,6 @@ const DEFAULT_TTL_MARGIN_SEC = 10;
 const DEFAULT_LOAD_RATE = 5;
 const CHAOS_TIMEOUT_MS = 3000;
 
-// API / model fault names -> the name core (faultToState) and the services' /chaos use.
-const FAULT_NAMES = Object.freeze({
-  kill: 'kill',
-  overload: 'overload',
-  'fault-injection': 'fault',
-  'packet-loss': 'packetLoss',
-});
-
 /** Thrown by startExperiment when the analyzer pre-check finds a cycle with severity "error". */
 export class ExperimentBlockedError extends Error {
   constructor(cycles) {
@@ -317,7 +310,7 @@ export async function startExperiment({ target, faultType, intensity, ttlSec, ..
   const portOf = new Map(targets.map((t) => [t.name, t.port]));
   if (!portOf.has(target)) throw new TypeError(`startExperiment: unknown target "${target}"`);
   const faultName = FAULT_NAMES[faultType];
-  const effectiveIntensity = intensity ?? (faultType === 'kill' ? 1 : 0.5);
+  const effectiveIntensity = intensity ?? defaultIntensity(faultType);
 
   // Pre-check: a hard cycle blocks the experiment (AGENTS.md 4.2).
   const { graph, cycles } = await analyze();
