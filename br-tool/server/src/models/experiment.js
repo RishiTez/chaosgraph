@@ -10,6 +10,11 @@ const experimentSchema = new mongoose.Schema(
     faultType: { type: String, required: true, enum: FAULT_TYPES },
     intensity: { type: Number, default: 0.5, min: 0 },
     ttlSec: { type: Number, default: 60, min: 1 },
+    durations: {
+      baselineSec: { type: Number, min: 0 },
+      holdSec: { type: Number, min: 0 },
+      recoveryMaxSec: { type: Number, min: 0 },
+    },
     phase: { type: String, enum: PHASES, default: 'IDLE' },
     status: { type: String, enum: STATUSES, default: 'running' },
     startedAt: { type: Date },

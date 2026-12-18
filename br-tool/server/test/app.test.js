@@ -30,3 +30,10 @@ test('invalid PORT throws', () => {
 test('production without CORS_ORIGINS throws', () => {
   assert.throws(() => loadConfig({ NODE_ENV: 'production' }), /CORS_ORIGINS/);
 });
+
+test('phase duration env defaults must be whole seconds inside the per-run limits', () => {
+  assert.equal(loadConfig({ HOLD_MS: '120000' }).phaseDurationsMs.hold, 120000);
+  assert.throws(() => loadConfig({ HOLD_MS: '700000' }), /HOLD_MS/);
+  assert.throws(() => loadConfig({ BASELINE_MS: '1000' }), /BASELINE_MS/);
+  assert.throws(() => loadConfig({ RECOVERY_MAX_MS: '30500' }), /RECOVERY_MAX_MS/);
+});

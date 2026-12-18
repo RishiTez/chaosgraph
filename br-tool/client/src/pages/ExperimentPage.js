@@ -39,26 +39,44 @@ export function latestStates(samples) {
 }
 
 // Body for POST /experiments. Kill sends no intensity; everything else sends a finite number.
-export function buildStartBody({ target, faultType, intensity }) {
+export const DURATION_FIELDS = Object.freeze([
+  { name: 'baselineSec', label: 'Baseline (s)' },
+  { name: 'holdSec', label: 'Hold (s)' },
+  { name: 'recoveryMaxSec', label: 'Max recovery (s)' },
+]);
+
+// Only the durations the user filled in; the server applies its defaults to the rest.
+function chosenDurations(form) {
+  const out = {};
+  for (const { name } of DURATION_FIELDS) {
+    const value = form[name];
+    if (value !== undefined && value !== '') out[name] = Number(value);
+  }
+  return out;
+}
+
+export function buildStartBody(form) {
+  const { target, faultType, intensity } = form;
   if (!target) throw new Error('Choose a target service');
   if (!FAULT_TYPES.includes(faultType)) throw new Error('Choose a fault type');
-  if (faultType === 'kill') return { target, faultType };
+  if (faultType === 'kill') return { target, faultType, ...chosenDurations(form) };
   const n = Number(intensity);
   const rule = intensityRule(faultType);
   if (intensity === '' || intensity === null || !Number.isFinite(n) || n < rule.min || n > rule.max) {
     throw new Error(`Intensity for ${faultType} must be between ${rule.min} and ${rule.max}`);
   }
-  return { target, faultType, intensity: n };
+  return { target, faultType, intensity: n, ...chosenDurations(form) };
 }
 
 /**
- * Run lifecycle. In: {api, intervalMs?, autoPoll?}. api has getGraph, startExperiment,
- * getExperiment, abort (same shapes as ../api.js). Out: {getState, subscribe, loadGraph, setGraph,
- * start, abort, poll, dispose}. State: {edges, nodes, experimentId, experiment, samples, error, busy}.
+ * Run lifecycle. In: {api, intervalMs?, autoPoll?}. api has getGraph, getExperimentDefaults,
+ * startExperiment, getExperiment, abort (same shapes as ../api.js). Out: {getState, subscribe, loadGraph, loadDefaults,
+ * setGraph, start, abort, poll, dispose}. State: {edges, nodes, experimentId, experiment, samples, error, busy}.
  * Server error messages (the 409 hard-cycle block included) land in state.error unchanged.
  */
 export function createRunController({ api = realApi, intervalMs = 1000, autoPoll = true } = {}) {
-  let state = { edges: [], nodes: [], experimentId: null, experiment: null, samples: [], error: null, busy: false };
+  let state = { edges: [], nodes: [], experimentId: null, experiment: null, samples: [], error: null, busy: false,
+    durationDefaults: null, defaultsError: null };
   let timer = null;
   let disposed = false;
   let graphVersion = 0; // bumped by setGraph so an older loadGraph reply cannot overwrite it
@@ -112,6 +130,13 @@ export function createRunController({ api = realApi, intervalMs = 1000, autoPoll
         if (version === graphVersion) set({ error });
       }
     },
+    async loadDefaults() {
+      try {
+        set({ durationDefaults: await api.getExperimentDefaults(), defaultsError: null });
+      } catch (error) {
+        set({ defaultsError: error }); // the form still works: blank fields mean server defaults
+      }
+    },
     setGraph(graph) {
       graphVersion += 1;
       applyGraph(graph);
@@ -160,7 +185,7 @@ export function createRunController({ api = realApi, intervalMs = 1000, autoPoll
 
 export const isRunning = (s) => s.experimentId !== null && !isTerminal(s.experiment);
 
-export function ExperimentForm({ nodes, form, disabled, running, busy, onChange, onStart, onAbort }) {
+export function ExperimentForm({ nodes, form, durationDefaults, disabled, running, busy, onChange, onStart, onAbort }) {
   const rule = intensityRule(form.faultType);
   const field = (label, control) => h('label', { className: 'field' }, label, ' ', control);
   return h(
@@ -207,6 +232,26 @@ export function ExperimentForm({ nodes, form, disabled, running, busy, onChange,
         onChange: (e) => onChange?.({ intensity: e.target.value }),
       }),
     ),
+    DURATION_FIELDS.map(({ name, label }) => {
+      const recommended = durationDefaults?.defaults[name];
+      const limit = durationDefaults?.limits[name];
+      return h(
+        'label',
+        { key: name, className: 'field' },
+        recommended === undefined ? label : `${label}, recommended ${recommended}`,
+        ' ',
+        h('input', {
+          name,
+          type: 'number',
+          min: limit?.min,
+          max: limit?.max,
+          step: 1,
+          value: form[name] ?? recommended ?? '',
+          disabled,
+          onChange: (e) => onChange?.({ [name]: e.target.value }),
+        }),
+      );
+    }),
     h('button', { type: 'submit', name: 'start', disabled: disabled || busy || !form.target }, 'Start'),
     h('button', { type: 'button', name: 'abort', disabled: !running || busy, onClick: () => onAbort?.() }, 'Abort'),
   );
@@ -229,8 +274,9 @@ export function ExperimentView({ state, form, onChange, onStart, onAbort }) {
     'section',
     { className: 'experiment-page' },
     h('h2', null, 'Run an experiment'),
-    h(ExperimentForm, { nodes: state.nodes, form, disabled: running, running, busy: state.busy, onChange, onStart, onAbort }),
+    h(ExperimentForm, { nodes: state.nodes, form, durationDefaults: state.durationDefaults, disabled: running, running, busy: state.busy, onChange, onStart, onAbort }),
     h(ErrorBanner, { error: state.error }),
+    h(ErrorBanner, { error: state.defaultsError }),
     h(RunStatus, { experiment: state.experiment }),
     h(Graph, { nodes: state.nodes, edges: state.edges, states: latestStates(state.samples) }),
   );
@@ -247,6 +293,7 @@ export function ExperimentPage({ graph = null, api = realApi, intervalMs = 1000 
   useEffect(() => {
     const unsubscribe = controller.subscribe(setState);
     controller.loadGraph();
+    controller.loadDefaults();
     return () => {
       unsubscribe();
       controller.dispose();

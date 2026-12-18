@@ -75,15 +75,15 @@ npm start
 
 If something is already listening on port 27017, the script uses that MongoDB and leaves it running. Otherwise it starts `mongod` itself (it must be on your `PATH`), keeps the data in `.mongo-data/`, and stops it on exit. To use a different database, set `MONGO_URI` or create `br-tool/server/.env`; the script then starts no MongoDB. To run only the shop, use `npm run shop`.
 
-Then open <http://localhost:4100>. Other settings are in `br-tool/server/.env.example` (`PORT`, `CORS_ORIGINS`, `SERVICES_PATH`) and can also be set through `POLL_INTERVAL_MS`, `BASELINE_MS`, `HOLD_MS` and `RECOVERY_MAX_MS`.
+Then open <http://localhost:4100>. Other settings are in `br-tool/server/.env.example` (`PORT`, `CORS_ORIGINS`, `SERVICES_PATH`) and can also be set through `POLL_INTERVAL_MS`, `BASELINE_MS`, `HOLD_MS` and `RECOVERY_MAX_MS` (the last three are the default phase durations, in milliseconds; whole seconds within the limits below).
 
 In the UI:
 
 1. Press **Analyze** to scan the services' source and fill the cycle and drift panels.
-2. Pick a target service, a fault type and an intensity, then **Start**. The graph recolors from live health samples as the run moves through BASELINE, INJECT, HOLD, REVERT and RECOVERY.
+2. Pick a target service, a fault type and an intensity, then **Start**. The graph recolors from live health samples as the run moves through BASELINE, INJECT, HOLD, REVERT and RECOVERY. The form also sets how long each timed phase lasts, prefilled with the recommended values: baseline 10 s (5 to 300), hold 30 s (5 to 600) and maximum recovery 30 s (5 to 600; recovery ends early once every service is healthy).
 3. When the run is done, scrub the timeline and read the resilience summary.
 
-The API lives under `/api`: `GET /api/graph`, `POST /api/analyze`, `POST /api/experiments` (`{target, faultType, intensity}`; 409 if a hard cycle exists or a run is active), `GET /api/experiments`, `GET /api/experiments/:id`, `POST /api/experiments/:id/abort`.
+The API lives under `/api`: `GET /api/graph`, `POST /api/analyze`, `POST /api/experiments` (`{target, faultType, intensity, baselineSec?, holdSec?, recoveryMaxSec?}`; 409 if a hard cycle exists or a run is active), `GET /api/experiment-defaults`, `GET /api/experiments`, `GET /api/experiments/:id`, `POST /api/experiments/:id/abort`.
 
 ## The storefront
 
@@ -105,7 +105,7 @@ The storefront's requests are real shop traffic, so they are counted in the serv
 
 ## Faults
 
-Faults are applied by the target service's own middleware and auto-expire (default TTL 60 s). REVERT runs in a `finally` path, so a crash or abort never leaves a fault active.
+Faults are applied by the target service's own middleware and auto-expire (a run sets the TTL to its hold duration plus 10 s, so if the BR tool dies mid-run the fault can stay active that long). REVERT runs in a `finally` path, so a crash or abort never leaves a fault active.
 
 | Fault | Behavior | Intensity |
 |---|---|---|

@@ -212,3 +212,40 @@ test('bad input gets 400 in the common error shape', async () => {
   assert.equal(malformed.status, 400);
   assert.equal(typeof malformed.body.error.message, 'string');
 });
+
+test('GET /experiment-defaults reports the configured defaults and the limits', async () => {
+  const { app } = makeApp({ durationsMs: { baseline: 10000, hold: 45000, recoveryMax: 30000 } });
+  const res = await request(app).get('/api/experiment-defaults');
+  assert.equal(res.status, 200);
+  assert.deepEqual(res.body.defaults, { baselineSec: 10, holdSec: 45, recoveryMaxSec: 30 });
+  assert.deepEqual(res.body.limits.holdSec, { min: 5, max: 600 });
+});
+
+test('POST /experiments rejects durations outside the limits or not whole seconds', async () => {
+  const { app, store } = makeApp();
+  const bad = [
+    { baselineSec: 4 }, { baselineSec: 301 }, { holdSec: 601 }, { holdSec: 12.5 },
+    { holdSec: '30' }, { recoveryMaxSec: 0 }, { recoveryMaxSec: null },
+  ];
+  for (const fields of bad) {
+    const res = await request(app).post('/api/experiments').send({ target: 'b', faultType: 'kill', ...fields });
+    assert.equal(res.status, 400, JSON.stringify(fields));
+    assert.match(res.body.error.message, new RegExp(`${Object.keys(fields)[0]} must be a whole number`));
+  }
+  assert.deepEqual(await store.list(), []);
+});
+
+test('chosen durations are used and persisted, the fault TTL outlasts HOLD, and abort still reverts', async () => {
+  const { app } = makeApp();
+  const start = await request(app).post('/api/experiments').send({ target: 'b', faultType: 'kill', holdSec: 600 });
+  assert.equal(start.status, 202);
+  for (let i = 0; i < 100 && faults.b === null; i++) await new Promise((r) => setTimeout(r, 20));
+  assert.equal(faults.b.ttlSec, 610);
+
+  const res = await request(app).post(`/api/experiments/${start.body.id}/abort`);
+  assert.equal(res.status, 200);
+  assert.equal(res.body.status, 'aborted');
+  assert.equal(res.body.ttlSec, 610);
+  assert.deepEqual(res.body.durations, { baselineSec: 0.3, holdSec: 600, recoveryMaxSec: 1.5 });
+  assert.equal(faults.b, null);
+});

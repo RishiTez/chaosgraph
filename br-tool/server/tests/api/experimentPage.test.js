@@ -250,3 +250,26 @@ test('the page module is served to the browser and mounted by main.js', async ()
   assert.equal((await request(app).get('/src/pages/ExperimentPage.js')).status, 200);
   assert.match((await request(app).get('/src/main.js')).text, /h\(ExperimentPage, \{ graph: snapshot \}\)/);
 });
+
+test('duration fields are prefilled with the server defaults and only edits are sent', async () => {
+  const durationDefaults = {
+    defaults: { baselineSec: 10, holdSec: 30, recoveryMaxSec: 30 },
+    limits: { baselineSec: { min: 5, max: 300 }, holdSec: { min: 5, max: 600 }, recoveryMaxSec: { min: 5, max: 600 } },
+  };
+  const c = createRunController({ api: { getExperimentDefaults: async () => durationDefaults }, autoPoll: false });
+  await c.loadDefaults();
+  const input = (form, name) => new RegExp(`<input[^>]*name="${name}"[^>]*>`).exec(view(c.getState(), form))[0];
+  const base = { target: 'db', faultType: 'kill', intensity: '' };
+  assert.match(input(base, 'holdSec'), /value="30"/);
+  assert.match(input(base, 'holdSec'), /max="600"/);
+  assert.match(input({ ...base, holdSec: '120' }, 'holdSec'), /value="120"/);
+  assert.match(input({ ...base, holdSec: '' }, 'holdSec'), /value=""/);
+  assert.match(view(c.getState(), base), /Hold \(s\), recommended 30/);
+
+  assert.deepEqual(buildStartBody(base), { target: 'db', faultType: 'kill' });
+  assert.deepEqual(buildStartBody({ ...base, holdSec: '120', baselineSec: '' }), { target: 'db', faultType: 'kill', holdSec: 120 });
+  assert.deepEqual(
+    buildStartBody({ target: 'db', faultType: 'overload', intensity: 2, recoveryMaxSec: '60' }),
+    { target: 'db', faultType: 'overload', intensity: 2, recoveryMaxSec: 60 },
+  );
+});

@@ -1,3 +1,5 @@
+import { DURATION_LIMITS_SEC } from './durationLimits.js';
+
 const NODE_ENVS = ['development', 'test', 'production'];
 
 function fail(message) {
@@ -10,6 +12,16 @@ function positiveInt(env, key, fallback) {
   const n = Number(raw);
   if (!Number.isInteger(n) || n <= 0) fail(`${key} must be a positive integer, got "${raw}"`);
   return n;
+}
+
+// A default phase duration, held to the same rule as a per-run value so the UI's prefill is valid.
+function durationMs(env, key, field, fallback) {
+  const ms = positiveInt(env, key, fallback);
+  const { min, max } = DURATION_LIMITS_SEC[field];
+  if (ms % 1000 !== 0 || ms < min * 1000 || ms > max * 1000) {
+    fail(`${key} must be whole seconds between ${min * 1000} and ${max * 1000}, got "${env[key]}"`);
+  }
+  return ms;
 }
 
 export function loadConfig(env = process.env) {
@@ -42,9 +54,9 @@ export function loadConfig(env = process.env) {
     servicesPath,
     pollIntervalMs: positiveInt(env, 'POLL_INTERVAL_MS', 1000),
     phaseDurationsMs: Object.freeze({
-      baseline: positiveInt(env, 'BASELINE_MS', 10000),
-      hold: positiveInt(env, 'HOLD_MS', 30000),
-      recoveryMax: positiveInt(env, 'RECOVERY_MAX_MS', 30000),
+      baseline: durationMs(env, 'BASELINE_MS', 'baselineSec', 10000),
+      hold: durationMs(env, 'HOLD_MS', 'holdSec', 30000),
+      recoveryMax: durationMs(env, 'RECOVERY_MAX_MS', 'recoveryMaxSec', 30000),
     }),
   });
 }
