@@ -205,19 +205,23 @@ Graph shape passed to core: `{nodes: [name], edges: [{from, to, type}], groups: 
 
 Validate request bodies; return JSON errors with a consistent shape. Outside this API, `/shop-api` forwards an allowlist of four shop routes to the gateway for the `/shop` UI (never `/chaos` or `/health`).
 
+The BR tool also has a read-only MCP server (`br-tool/server/src/mcp/`, registered in `.mcp.json`). It speaks MCP over stdio, not HTTP, and never injects faults, starts or aborts experiments, or writes to Mongo. `get_dependency_graph`, `check_graph`, `inspect_service`, `predict_failure` and `rank_critical_services` read `services/` from disk; `list_experiments` and `get_experiment` only `GET` this API. Arguments and results are listed in the README.
+
 ## 8. Repository layout
 
 ```
 package.json               npm workspaces: shared, services/*, br-tool/server, br-tool/client
 AGENTS.md                  this file
 docs/DESIGN.md             design note
+.mcp.json                  registers the MCP server
 services/<name>/           index.js, manifest.json (8 services)
 shared/                    serviceClient.js, chaosMiddleware.js, health.js, thresholds.js
 br-tool/server/src/
   core/                    pure functions (section 6)
-  analyzer/                scanServices.js (AST scan)
+  analyzer/                scanServices.js (AST scan), buildSnapshot.js (graph, cycles, drift; used by the API and MCP)
   runner/                  experimentRunner.js (state machine, load generator, poller)
   api/                     routes.js
+  mcp/                     read-only stdio MCP server (index.js, server.js, tools.js)
   models/                  mongoose models (section 5)
   config/                  BR tool settings (ports, Mongo URI, phase durations); not thresholds
 br-tool/server/tests/      unit, integration and fault tests

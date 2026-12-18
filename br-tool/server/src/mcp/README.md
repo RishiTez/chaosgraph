@@ -1,7 +1,8 @@
 # ChaosGraph MCP server
 
-A stdio MCP server that lets an AI agent analyze the system. It is read-only: it cannot inject faults,
-start or abort experiments, or write to MongoDB.
+A stdio MCP server that lets an AI agent analyze the system (it is not an HTTP endpoint). It is read-only:
+it cannot inject faults, start or abort experiments, or write to MongoDB. Arguments and return fields of
+each tool are listed in the [root README](../../../../README.md#mcp-server).
 
 ## Setup
 
@@ -27,7 +28,8 @@ prints a banner on stdout).
 | `list_experiments` | past runs | yes |
 | `get_experiment` | predicted vs observed, time to impact and recover | yes |
 
-Every call re-reads the source and manifests from disk.
+The first five tools re-read the source and manifests from disk on every call. The two experiment tools
+read the BR tool's API, so the BR tool and its MongoDB must be running; the shop need not be.
 
 ## Example questions
 
@@ -41,6 +43,7 @@ Every call re-reads the source and manifests from disk.
 
 - Predictions are static (manifest types plus code edges), not measurements. An edge in code but not in a
   manifest is assumed hard.
-- Drift here compares code and manifests only.
+- Drift here compares code and manifests only. Drift against observed behavior is computed by the BR tool's
+  `POST /api/analyze`.
 - Services on or downstream of a cycle are reported as `undefined`.
 - The analyzer only sees `callService('<literal>', ...)` calls.
