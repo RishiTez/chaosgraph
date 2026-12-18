@@ -33,8 +33,8 @@ flowchart LR
   src[services/*/index.js] --> scan[scanServices]
   man[services/*/manifest.json] --> scan
   scan --> merge[merge edges]
-  merge --> graph[buildGraph]
-  graph --> cycles[findCycles]
+  merge --> built[buildGraph]
+  built --> cycles[findCycles]
   scan --> drift[computeDrift]
 ```
 
