@@ -55,6 +55,7 @@ services/<name>/        the 8 shop services (index.js, manifest.json)
 scripts/shop.js         launcher for the shop
 br-tool/server/src/     core/ (pure functions), analyzer/, runner/, routes/, models/, config/
 br-tool/client/         plain React 18 UI, no build step, served by the BR server
+br-tool/shop/           the storefront at /shop, same style as the client
 AGENTS.md               design decisions (the source of truth)
 ```
 
@@ -83,6 +84,24 @@ In the UI:
 3. When the run is done, scrub the timeline and read the resilience summary.
 
 The API lives under `/api`: `GET /api/graph`, `POST /api/analyze`, `POST /api/experiments` (`{target, faultType, intensity}`; 409 if a hard cycle exists or a run is active), `GET /api/experiments`, `GET /api/experiments/:id`, `POST /api/experiments/:id/abort`.
+
+## The storefront
+
+With the shop and the BR tool running, open <http://localhost:4100/shop/> (or follow "Open the shop" in the BR tool) and keep it in a window beside the tool. It is a small store that talks to the real shop: the BR server forwards only `GET /browse/products`, `GET /admin/stats`, `POST /cart/add` and `POST /cart/checkout` to the gateway, so `/chaos` is not reachable through it. Every section shows its own state (OK, Degraded, Slow, Failed, Timed out) with the latency, and a request log lists what happened.
+
+Products and admin refresh every 3 s (not while the tab is hidden); the cart and payment are only called when you click. Start an experiment in the BR tool, then watch or click:
+
+| Experiment | What the store shows |
+|---|---|
+| kill `recommender` | Products still load, but Degraded: no recommendations. |
+| kill `cache` | Degraded: no view counts and no recommendations. |
+| kill `payment` | Browsing and add to cart work; Pay now fails. |
+| kill `db` | Products, admin, add to cart and payment all fail. |
+| kill `gateway` | The whole page reports that the store is down, and recovers by itself. |
+| overload `gateway`, 3 | Sections time out. Recovery takes about 10 s after the run ends while the queued requests drain. |
+| fault-injection `browse`, 0.5 | The product list fails on some refreshes and recovers on others. |
+
+The storefront's requests are real shop traffic, so they are counted in the services' health windows during an experiment. The volume is small next to the load generator's (under 1 request per second per open tab, against about 6), but close the tab for a run whose numbers you want undisturbed.
 
 ## Faults
 

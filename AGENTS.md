@@ -62,7 +62,7 @@ Every service exposes:
 
 Shared modules (`shared/`):
 
-- `serviceClient`: the **only** way a service calls another. `callService('payment', path, opts)` takes a **literal** service name (this is what the analyzer looks for), applies a 1 s timeout, records the outcome per dependency, and returns or throws.
+- `serviceClient`: the **only** way a service calls another. `callService('payment', path, opts)` takes a **literal** service name (this is what the analyzer looks for), applies a timeout chosen by callee so that a caller always outwaits what its callee waits on (`db` 1 s, `cache` 1.2 s, `recommender`/`payment`/`admin` 1.4 s, `browse`/`cart` 2.8 s), records the outcome per dependency, and returns or throws.
 - `chaosMiddleware`: applies the active fault to inbound requests.
 - `health`: sliding-window metrics and the `/health` payload.
 
@@ -199,7 +199,7 @@ Graph shape passed to core: `{nodes: [name], edges: [{from, to, type}], groups: 
 | POST | `/experiments/:id/abort` | abort; REVERT still runs |
 | POST | `/discovery-run` | stretch: kill each service in turn to infer edge types |
 
-Validate request bodies; return JSON errors with a consistent shape.
+Validate request bodies; return JSON errors with a consistent shape. Outside this API, `/shop-api` forwards an allowlist of four shop routes to the gateway for the `/shop` UI (never `/chaos` or `/health`).
 
 ## 8. Repository layout
 
@@ -218,6 +218,7 @@ br-tool/server/src/
   config/                  BR tool settings (ports, Mongo URI, phase durations); not thresholds
 br-tool/server/tests/      unit, integration and fault tests
 br-tool/client/            plain React 18 UI (index.html, src/*.js as browser ES modules, no JSX, no bundler); served statically by the BR server, which also serves React's UMD builds under /vendor
+br-tool/shop/              storefront demo UI, served at /shop by the BR server; reaches the shop only through br-tool/server/src/shop/forwarder.js
 tutorial/                  standalone learning page; not part of the product
 ```
 

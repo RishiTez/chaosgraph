@@ -49,6 +49,7 @@ function App() {
     'main',
     null,
     h('h1', null, 'ChaosGraph'),
+    h('p', null, h('a', { className: 'shop-link', href: '/shop/', target: '_blank', rel: 'noopener' }, 'Open the shop in a new tab')),
     h(AnalysisPanels, { snapshot, busy: analysis.busy, error: analysis.error, onAnalyze }),
     h(ExperimentPage),
     latest

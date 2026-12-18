@@ -82,7 +82,7 @@ export const faultHandlers = {
     },
   },
   // Packet loss (AGENTS.md 3.2): with probability `intensity` the request is lost, so the caller
-  // never gets an answer and hits its own 1 s timeout (serviceClient records that as an error).
+  // never gets an answer and hits its own timeout (serviceClient records that as an error).
   // A lost request is either hung (no response is ever written) or reset (socket destroyed),
   // chosen by a second random() draw. Draws: one for loss, one only when the request is lost.
   // README note: this is simulated at the HTTP layer inside the process. No OS-level packet

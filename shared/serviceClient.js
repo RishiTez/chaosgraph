@@ -12,6 +12,23 @@ import { DOWN_ERROR_RATE } from './thresholds.js';
 // Fixed by AGENTS.md 3.1; deliberately not overridable per call.
 export const CALL_TIMEOUT_MS = 1000;
 
+// A caller must outwait everything its callee may wait on, or a hung dependency further down
+// surfaces as this hop's timeout instead of the callee's fallback or error. So the timeout depends
+// on the CALLEE; unlisted services (db, the leaf) get CALL_TIMEOUT_MS. When a manifest gains a
+// dependency, check these still nest:
+//   cache > db;  recommender > cache;  payment, admin > db
+//   browse > db + max(recommender, cache)   (db first, then the two soft calls in parallel)
+//   cart   > payment + db                   (checkout pays, then empties the cart)
+// The /shop forwarder (3 s) must stay above the largest.
+export const CALLEE_TIMEOUT_MS = Object.freeze({
+  cache: 1200,
+  recommender: 1400,
+  payment: 1400,
+  admin: 1400,
+  browse: 2800,
+  cart: 2800,
+});
+
 const HOST = '127.0.0.1'; // IPv4 literal: 'localhost' can resolve to ::1 and blur ECONNREFUSED.
 const SERVICE_NAME = /^[a-z][a-z0-9-]*$/; // also keeps a name from escaping the services directory
 
@@ -125,11 +142,11 @@ export function createServiceClient({
   resolvePort,
   // Monotonic by default: the recorder throws if its clock goes backwards, which Date.now can do.
   now = () => performance.now(),
-  timeoutMs = CALL_TIMEOUT_MS,
+  timeoutMs: fixedTimeoutMs,
   fetchImpl = globalThis.fetch,
 } = {}) {
   if (typeof now !== 'function') throw new TypeError('createServiceClient: now must be a function');
-  if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) {
+  if (fixedTimeoutMs !== undefined && (!Number.isFinite(fixedTimeoutMs) || fixedTimeoutMs <= 0)) {
     throw new TypeError('createServiceClient: timeoutMs must be a positive finite number');
   }
   if (typeof fetchImpl !== 'function') throw new TypeError('createServiceClient: fetchImpl must be a function');
@@ -175,6 +192,7 @@ export function createServiceClient({
     validateCall(name, callPath, opts);
     const init = buildRequest(opts);
     const port = resolve(name, callPath);
+    const timeoutMs = fixedTimeoutMs ?? CALLEE_TIMEOUT_MS[name] ?? CALL_TIMEOUT_MS;
     const recorder = recorderFor(name);
 
     const startedAt = now();

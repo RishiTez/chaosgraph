@@ -6,9 +6,12 @@ import helmet from 'helmet';
 import cors from 'cors';
 import { apiRouter } from './routes/index.js';
 import { notFound, errorHandler } from './middleware/errorHandler.js';
+import { shopForwarder } from './shop/forwarder.js';
 
 const require = createRequire(import.meta.url);
 const CLIENT_DIR = fileURLToPath(new URL('../../client/', import.meta.url));
+const SHOP_DIR = fileURLToPath(new URL('../../shop/', import.meta.url));
+const THRESHOLDS_FILE = require.resolve('@chaosgraph/shared/thresholds.js');
 // React's package exports map hides umd/, so locate each package root via its main entry.
 const umd = (pkg, file) => path.join(path.dirname(require.resolve(pkg)), 'umd', file);
 
@@ -27,6 +30,11 @@ export function createApp(config, deps = {}) {
     res.sendFile(umd('react-dom', 'react-dom.development.js'), SEND_OPTS),
   );
   app.use('/api', apiRouter(config, deps));
+
+  // Storefront UI and its narrow forwarder to the gateway. deps.shop overrides are for tests.
+  app.use('/shop-api', shopForwarder(deps.shop));
+  app.get('/shop/thresholds.js', (_req, res) => res.sendFile(THRESHOLDS_FILE, SEND_OPTS));
+  app.use('/shop', express.static(SHOP_DIR, { index: 'index.html' }));
 
   app.use(express.static(CLIENT_DIR, { index: 'index.html' }));
 
