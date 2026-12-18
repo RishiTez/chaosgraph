@@ -24,16 +24,17 @@ The same dependency graph is looked at three ways. Edge convention everywhere: *
 
 ```mermaid
 flowchart LR
-  code["Code: callService calls"] --> drift["Drift: code vs manifest"]
+  code["Code: callService calls"] --> drift["Drift: code, manifest, observed"]
   intent["Intent: manifests"] --> drift
+  behavior["Behavior: health samples"] --> drift
   intent --> predict["Predicted blast radius"]
   code --> predict
-  behavior["Behavior: health samples"] --> observed["Observed blast radius"]
+  behavior --> observed["Observed blast radius"]
   predict --> compare["Resilience summary"]
   observed --> compare
 ```
 
-What the running application does with the third view is narrower than the model allows: it compares predicted and observed **services**. It does not yet turn observations into observed edge types, so drift reported by the API covers code against manifests only. See [Known limits](architecture.md#known-limits).
+The third view is used twice: each run compares predicted and observed **services**, and **Analyze** turns completed kill runs into observed edge types that drift is checked against. See [Drift and edge-type inference](core/drift.md).
 
 ## Map of this documentation
 

@@ -63,7 +63,6 @@ MONGO_URI=mongodb://127.0.0.1:27017/chaosgraph_test \
 - Stop the running application first: the smoke test and some BR tests need ports 4000 to 4007.
 - `--test-concurrency=1` is needed because more than one BR test file starts the shop.
 - `healthPoller.test.js` and `models.test.js` need `MONGO_URI` and fail with a clear message without it. Use a separate test database.
-- **Known failure:** [`br-tool/server/tests/unit/readme.test.js`](https://github.com/RishiTez/chaosgraph/blob/main/br-tool/server/tests/unit/readme.test.js) checks for README headings and a run command that the current README no longer has. Three of its six tests fail, so the BR test run does not pass as a whole.
 - The root `npm test` does not run the service tests, the BR tests or the smoke test.
 
 ## npm scripts
@@ -97,7 +96,9 @@ The client's `package.json` scripts and dependencies are left over from Create R
 
 ## Environment variables
 
-The shop services read no environment variables; their ports come from each `manifest.json`. All variables below belong to the BR server and are validated in [`config/env.js`](https://github.com/RishiTez/chaosgraph/blob/main/br-tool/server/src/config/env.js). An invalid value stops startup with `Invalid environment configuration: ...`.
+The shop services read one variable, `SHOP_HOST`: the address they listen on, `127.0.0.1` by default. `/chaos` has no authentication, so widen it only on a trusted network. The tool and the services call each other on `127.0.0.1`, so the value must still include that address (`0.0.0.0` does). Set it in the shell; `br-tool/server/.env` is passed only to the BR server. Ports come from each `manifest.json`.
+
+All variables below belong to the BR server and are validated in [`config/env.js`](https://github.com/RishiTez/chaosgraph/blob/main/br-tool/server/src/config/env.js). An invalid value stops startup with `Invalid environment configuration: ...`.
 
 | Variable | Default | Rules |
 |---|---|---|
@@ -106,7 +107,7 @@ The shop services read no environment variables; their ports come from each `man
 | `NODE_ENV` | `development` | `development`, `test` or `production`. In production, 500 errors hide their message |
 | `CORS_ORIGINS` | empty | Comma-separated allowed origins. Must be set when `NODE_ENV=production` |
 | `SERVICES_PATH` | `../../services` | Folder the analyzer and runner read, resolved from the working directory |
-| `POLL_INTERVAL_MS` | `1000` | Positive integer. **Use a value above 800**, the fixed probe timeout; lower values make every experiment fail to start |
+| `POLL_INTERVAL_MS` | `1000` | Integer above 800, the fixed probe timeout |
 | `BASELINE_MS` | `10000` | Whole seconds, 5000 to 300000 |
 | `HOLD_MS` | `30000` | Whole seconds, 5000 to 600000 |
 | `RECOVERY_MAX_MS` | `30000` | Whole seconds, 5000 to 600000 |

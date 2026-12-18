@@ -98,7 +98,7 @@ Internal behaviour:
 - Database writes are chained so phase updates land in order. A failed write is remembered and thrown at the end.
 - RECOVERY counts as healthy only when the latest poll batch is entirely tagged RECOVERY and HEALTHY. Without the tag check, a batch begun during REVERT could end RECOVERY with no RECOVERY samples.
 
-Known issue: the poller and load generator are constructed after the experiment record is created. If construction throws (for example `POLL_INTERVAL_MS` of 800 or less, which is not above the poll timeout), the record stays in status `running`.
+If the poller, load generator or phase machine cannot be constructed, the record that was just created is closed as `failed` (phase `ABORTED`) and the error is rethrown.
 
 ## Other exports
 
@@ -112,4 +112,4 @@ Known issue: the poller and load generator are constructed after the experiment 
 ## Tests
 
 - [`unit/experimentRunner.test.js`](https://github.com/RishiTez/chaosgraph/blob/main/br-tool/server/tests/unit/experimentRunner.test.js): phase order, revert on error and on abort, no injection when aborted early, early and timed-out recovery, revert failure, bad configuration.
-- [`integration/experimentRunner.test.js`](https://github.com/RishiTez/chaosgraph/blob/main/br-tool/server/tests/integration/experimentRunner.test.js): two stub HTTP services and an in-memory store (no MongoDB): sample phase tags, predicted and observed, the fault cleared after an error or abort, hard cycle blocking, soft cycle allowed, invalid input, `computeObserved`.
+- [`integration/experimentRunner.test.js`](https://github.com/RishiTez/chaosgraph/blob/main/br-tool/server/tests/integration/experimentRunner.test.js): two stub HTTP services and an in-memory store (no MongoDB): sample phase tags, predicted and observed, a poller that cannot be built, the fault cleared after an error or abort, hard cycle blocking, soft cycle allowed, invalid input, `computeObserved`.

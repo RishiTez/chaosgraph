@@ -82,9 +82,10 @@ Solid edges are hard dependencies, dashed edges are soft. The gateway's three de
 
 ### Shared contract
 
-- Every service mounts, in this order: health, chaos, routes. Injected failures are therefore counted in the health window.
+- Every service mounts, in this order: health, chaos, routes. Injected failures, including requests lost by packet loss, are therefore counted in the health window.
 - `GET /health` returns `service`, `state`, `errorRate`, `p95Ms` and `deps`, computed from a 10 s sliding window of real requests. A response with status 500 or above counts as a failure. `/health` and `/chaos` are never counted.
 - `POST /chaos` sets one fault with `type`, `intensity` and `ttlSec` (default 60); an empty body clears it.
+- Services listen on `127.0.0.1` unless `SHOP_HOST` says otherwise, because `/chaos` has no authentication.
 - Services call each other only through `callService(name, path, opts)` from `shared/serviceClient.js`, with a literal name so the analyzer can see the edge.
 
 ### Timeouts
@@ -238,9 +239,11 @@ The final state is the worse of the service's own fault state and the derived on
 
 ### Cycles and drift
 
-A depth-first search reports each back edge as an exact closed path. A cycle containing any hard edge is an `error`; a soft-only cycle is a `warning`.
+A depth-first search reports each back edge as an exact closed path. A cycle containing any hard edge is an `error`; a soft-only cycle is a `warning`. Every hard edge that lies on a cycle appears in a reported error cycle, even when it overlaps a soft one.
 
 Drift kinds are `undeclared` (in code, not in the manifest), `stale` (in the manifest, not in code) and `type-mismatch` (declared type differs from observed). An undeclared edge is assumed hard, which can only raise a cycle's severity.
+
+Observed types come from completed `kill` experiments: a direct caller that went DOWN means `hard`, one that stayed up means `soft`. A caller whose own requests failed without it going DOWN is inconclusive. Observed edges feed drift and the snapshot, never cycle detection. See [Drift and edge-type inference](core/drift.md).
 
 ## Repository layout
 
@@ -278,7 +281,8 @@ docs/screenshots/     images used by the README
 - **HTTP-level fault simulation**, including packet loss. No OS network tooling is used.
 - **In-memory `db` service.** Carts, orders and view counts are lost on restart. Cart updates are not locked, and checkout is not atomic.
 - **Traffic-dependent observation.** A dependency that no synthetic flow exercises in time can show as unaffected although the prediction says otherwise.
-- **Observed edge types are not produced by the application.** `inferEdgeType` exists and is unit tested, but nothing calls it, so the API never reports `type-mismatch` drift. `blastRadius` is likewise used only by tests.
+- **Observed edge types need completed kill runs.** An edge with no usable evidence gets no observed type, so it cannot show `type-mismatch` drift. Results appear at the next Analyze.
+- `blastRadius` is used only by tests.
 - **No discovery run or combined kill.** Redundancy groups cannot be learned from single kills.
 - **Stopping the BR server mid-run** does not abort the experiment: the fault remains until its TTL ends and the record stays `running`.
 - **Launchers killed with SIGKILL** leave child processes running.

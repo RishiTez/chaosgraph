@@ -22,7 +22,24 @@ Source: [`computeDrift.js`](https://github.com/RishiTez/chaosgraph/blob/main/br-
 
 Observed edges that have no type or are not in the manifest produce nothing.
 
-`POST /analyze` currently passes an empty `observed` list, so the application never reports `type-mismatch`.
+`POST /analyze` passes the observed edges built by the two functions below, leaving out those of type `unknown`.
+
+## killObservations(edges, runs)
+
+Source: [`killObservations.js`](https://github.com/RishiTez/chaosgraph/blob/main/br-tool/server/src/core/killObservations.js)
+
+Turns completed kill experiments into the observations `inferEdgeType` takes.
+
+- **Input:** `edges` `[{from, to}]`; `runs` `[{target, samples: [{phase, service, state, errorRate}]}]`, one per run.
+- **Output:** `[{from, to, calleeKilled: true, callerState}]` for direct callers of each killed target. `callerState` is the caller's worst state during `HOLD`.
+- **Errors:** `TypeError` for non-array arguments, a run without a target and samples, or an unknown state.
+
+A caller yields nothing when the run holds no evidence about the edge:
+
+- the target was never DOWN in `HOLD`;
+- the caller has no `HOLD` sample, or was not HEALTHY throughout `BASELINE`;
+- the caller is failing but not DOWN (its `errorRate` reached `DEGRADED_ERROR_RATE`, 0.05, in `HOLD`): this is inconclusive, since it looks like a partly used hard dependency rather than a working fallback;
+- the caller went DOWN while another of its dependencies was also DOWN, so the failure cannot be attributed to the killed one.
 
 ## inferEdgeType(observations)
 
@@ -38,9 +55,10 @@ Source: [`inferEdgeType.js`](https://github.com/RishiTez/chaosgraph/blob/main/br
 | callee killed, caller only DEGRADED or HEALTHY | `soft` |
 | no observation with the callee killed | `unknown` |
 
-Hard wins because one run where the caller went down proves it can fail on this edge. Redundancy groups cannot be learned this way. No application code calls this function; there is no discovery run.
+Hard wins because one run where the caller went down proves it can fail on this edge. Redundancy groups cannot be learned this way. `POST /analyze` calls it on every completed kill run; there is no discovery run that performs the kills for you.
 
 ## Tests
 
+- [`killObservations.test.js`](https://github.com/RishiTez/chaosgraph/blob/main/br-tool/server/tests/unit/killObservations.test.js): direct callers, missing evidence, unattributable failures and failing callers that stay up.
 - [`computeDrift.test.js`](https://github.com/RishiTez/chaosgraph/blob/main/br-tool/server/tests/unit/computeDrift.test.js): one of each kind, identical inputs, empty or untyped observed edges, malformed input.
 - [`inferEdgeType.test.js`](https://github.com/RishiTez/chaosgraph/blob/main/br-tool/server/tests/unit/inferEdgeType.test.js): hard, soft, unknown, conflicting observations in either order, immutability, invalid input.

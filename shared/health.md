@@ -16,6 +16,10 @@ Every health number in the shop comes from a sliding-window recorder defined her
 
 `10_000`. The window length. It is not a classification threshold, so it is not in [thresholds.js](thresholds.md).
 
+### `INJECTED_LOSS`
+
+A symbol that the [packetLoss fault](chaosMiddleware.md) sets to `true` on a response it deliberately loses, so the timing middleware can tell an injected loss from an ordinary client disconnect.
+
 ### `createRecorder({ now, windowMs = WINDOW_MS })`
 
 Creates an independent recorder. A service uses one for inbound requests; [serviceClient](serviceClient.md) uses one per dependency.
@@ -70,7 +74,7 @@ Returns `{ inbound }`. Throws `TypeError` for an app without `use` and `get`, a 
 
 Side effects on the app:
 
-1. A timing middleware that records each request when the response emits `finish`. Success means status below 500; a 4xx is a client error, not a service fault. Paths `/health` and `/chaos` are never recorded, so polling does not change the metrics.
+1. A timing middleware that records each request once, when the response emits `finish`, or on `close` for a response marked `INJECTED_LOSS` (always a failure). Success means status below 500; a 4xx is a client error, not a service fault. Paths `/health` and `/chaos` are never recorded, so polling does not change the metrics.
 2. `GET /health`, answering 200 with:
 
 ```json
@@ -89,9 +93,11 @@ The status is 200 whatever the state; read the `state` field. Mount this before 
 
 ### Behaviour to be aware of
 
-Because recording happens on `finish`, a request whose connection closes before a response is sent is never counted. That includes requests lost by the [packetLoss fault](chaosMiddleware.md) (hung or reset) and requests the caller abandons. Callers record these as failures; the faulted service's own `errorRate` does not include them.
+A request lost by the packet loss fault (hung or reset) counts as one error when its connection closes, with the time until the close as its latency. Any other request whose connection closes before a response is sent, such as one the caller abandons, is not counted by the callee; the caller records it as a failure.
 
 ## Tests
+
+[`shared/test/injectedLoss.test.js`](https://github.com/RishiTez/chaosgraph/blob/main/shared/test/injectedLoss.test.js) covers the counting of lost requests on both the reset and hang branches, and that an ordinary disconnect is not recorded.
 
 [`shared/test/health.test.js`](https://github.com/RishiTez/chaosgraph/blob/main/shared/test/health.test.js) covers the recorder: error rate, p95 (including unsorted input and a single entry), the window boundary, independent recorders, argument validation, a non-finite or backwards clock, and bounded memory over 30,000 records.
 

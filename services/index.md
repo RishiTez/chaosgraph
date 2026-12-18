@@ -44,7 +44,7 @@ flowchart TD
 Every service:
 
 - Exports `loadManifest()` (reads the `manifest.json` beside it) and `createApp(options)`, which returns an Express app. Options are `manifest`, `now`, `random` (passed to the chaos middleware) and, for services with dependencies, `client` (`{callService, dependencyStats}`) so tests can point calls at ephemeral ports.
-- Listens on the manifest port only when run directly (`npm start` in its folder, or through the shop launcher).
+- Listens on the manifest port only when run directly (`npm start` in its folder, or through the shop launcher), on `127.0.0.1` unless `SHOP_HOST` is set.
 - Mounts [health](../shared/health.md), then [chaos](../shared/chaosMiddleware.md), then `express.json()`, then routes.
 - Calls others only through [callService](../shared/serviceClient.md) with a literal name.
 
@@ -67,7 +67,7 @@ Active faults can add 500 `CHAOS_FAULT`, 503 `CHAOS_OVERLOAD`, a reset connectio
 
 Services that call db map a failed call the same way: an upstream 4xx keeps its status (`..._REJECTED`), a timeout is 504 (`..._TIMEOUT`), anything else is 502 (`..._UNAVAILABLE`). The gateway differs: it has no 504 and reports timeouts as 502.
 
-No service reads environment variables or has authentication. State is in memory and lost on restart.
+`SHOP_HOST` is the only environment variable a service reads, and no service has authentication. State is in memory and lost on restart.
 
 ## Running and testing
 

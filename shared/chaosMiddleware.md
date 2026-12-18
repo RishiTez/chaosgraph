@@ -28,7 +28,7 @@ Errors have the shape `{"error": {"code", "message"}}`. A rejected request leave
 
 The body is parsed only when sent with a JSON content type. A body sent without it is treated as empty and **clears** the fault.
 
-The route has no authentication, and the services listen without a host restriction. Run the shop only on a trusted machine or network. The [gateway](../services/gateway.md) can also forward requests to a front service's `/chaos`.
+The route has no authentication, so the services listen on `127.0.0.1` by default. Set `SHOP_HOST` to widen that only on a trusted network. Neither the [gateway](../services/gateway.md) nor the `/shop-api` forwarder passes requests on to `/chaos`.
 
 ## Fault types
 
@@ -41,7 +41,7 @@ The route has no authentication, and the services listen without a host restrict
 
 `/chaos` is never faulted. `/health` is faulted only by `kill`.
 
-Packet loss is simulated at the HTTP layer inside the process. No OS-level packet tooling is used, and real packet loss would also affect `/health`. A hung request holds no timer and ends when the caller aborts.
+Packet loss is simulated at the HTTP layer inside the process. No OS-level packet tooling is used, and real packet loss would also affect `/health`. A hung request holds no timer and ends when the caller aborts. The handler marks each lost response with `INJECTED_LOSS`, so [health](health.md) counts it as an error.
 
 ### Overload details
 

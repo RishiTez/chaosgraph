@@ -38,7 +38,7 @@ flowchart LR
   scan --> drift[computeDrift]
 ```
 
-Two callers merge the edges the same way: `POST /analyze` in [`api/routes.js`](https://github.com/RishiTez/chaosgraph/blob/main/br-tool/server/src/api/routes.js), and the [experiment runner](runner/index.md) pre-check. The manifest supplies the type; a code edge with no manifest entry is treated as `hard`, the conservative choice because it can only raise a cycle to an error. Both callers discard `warnings`, so an unresolved call is not shown to the user.
+Two callers merge the edges the same way: `POST /analyze` in [`api/routes.js`](https://github.com/RishiTez/chaosgraph/blob/main/br-tool/server/src/api/routes.js), and the [experiment runner](runner/index.md) pre-check. The manifest supplies the type; a code edge with no manifest entry is treated as `hard`, the conservative choice because it can only raise a cycle to an error. `POST /analyze` also compares the result with edge types [observed in kill runs](core/drift.md). Both callers discard `warnings`, so an unresolved call is not shown to the user.
 
 ## Tests
 

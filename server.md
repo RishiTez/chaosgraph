@@ -61,7 +61,7 @@ The client folder is served whole, so its `package.json`, `README.md`, `public/`
 | `CORS_ORIGINS` | empty | Comma-separated; required in production |
 | `MONGO_URI` | none | Required to start the server, not to build the app |
 | `SERVICES_PATH` | `../../services` | Resolved against the working directory |
-| `POLL_INTERVAL_MS` | `1000` | Positive integer |
+| `POLL_INTERVAL_MS` | `1000` | Integer above 800 (the health probe timeout) |
 | `BASELINE_MS` | `10000` | Whole seconds, 5 to 300 s |
 | `HOLD_MS` | `30000` | Whole seconds, 5 to 600 s |
 | `RECOVERY_MAX_MS` | `30000` | Whole seconds, 5 to 600 s |
@@ -74,6 +74,8 @@ The client folder is served whole, so its `package.json`, `README.md`, `public/`
 - `DURATION_KEYS`: maps those API field names to the keys of `config.phaseDurationsMs` (`baseline`, `hold`, `recoveryMax`).
 
 The same limits validate both environment defaults and per-run values, so the UI's prefilled values are always valid. Health thresholds are not here; they are in `shared/thresholds.js`.
+
+[src/config/polling.js](https://github.com/RishiTez/chaosgraph/blob/main/br-tool/server/src/config/polling.js) exports `POLL_TIMEOUT_MS` (800), after which the health poller abandons a `/health` probe. `loadConfig` requires `POLL_INTERVAL_MS` to be above it, so one tick never overlaps the next.
 
 ## Error handling
 
@@ -112,6 +114,6 @@ A run is not resumed or repaired after a server restart, so an interrupted exper
 
 ### GraphSnapshot
 
-[models/graphSnapshot.js](https://github.com/RishiTez/chaosgraph/blob/main/br-tool/server/src/models/graphSnapshot.js): `edges` of `{from, to, type: hard|soft, source: code|manifest|observed}`, `cycles` and `drift` (free-form), `createdAt`. The schema allows `observed` edges, but nothing in the API writes them.
+[models/graphSnapshot.js](https://github.com/RishiTez/chaosgraph/blob/main/br-tool/server/src/models/graphSnapshot.js): `edges` of `{from, to, type: hard|soft, source: code|manifest|observed}`, `cycles` and `drift` (free-form), `createdAt`. `observed` edges are written by `POST /analyze` when completed kill experiments give evidence.
 
 Tests: `test/app.test.js`, `tests/integration/models.test.js`; see [Testing](testing.md).

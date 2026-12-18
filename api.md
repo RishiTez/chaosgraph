@@ -40,11 +40,13 @@ It reports only that the process is up. It does not check MongoDB or the shop.
 
 ## POST /api/analyze
 
-Scans `SERVICES_PATH`, builds the merged graph, finds cycles and drift, and stores a new snapshot.
+Scans `SERVICES_PATH`, builds the merged graph, finds cycles, infers observed edge types from past runs, computes drift, and stores a new snapshot.
 
 - Request: no body. A non-empty JSON body is a 400 (`POST /analyze takes no request body`).
 - A code edge takes the manifest's `hard`/`soft` type. A code edge with no manifest entry is treated as `hard`, so it can only raise a cycle's severity.
-- Drift is computed with an empty observed list, so this endpoint reports only `undeclared` and `stale` items, never `type-mismatch`.
+- Observed edges are inferred from the stored samples of every `completed` experiment with fault `kill` (see [killObservations](core/drift.md)). Edges of unknown type are left out.
+- Drift reports `undeclared`, `stale` and, where an observed type differs from the manifest, `type-mismatch`.
+- Observed edges do not affect cycle detection.
 - A scan or graph failure (for example an unparsable service file) is a 500.
 
 Response 201:
@@ -61,7 +63,7 @@ Response 201:
 }
 ```
 
-Each edge appears once per source. Cycle items are `{path, severity}`.
+Each edge appears once per source (`manifest`, `code`, `observed`). Cycle items are `{path, severity}`.
 
 ## GET /api/graph
 
@@ -175,7 +177,7 @@ Malformed JSON is rejected earlier by the server's JSON parser, so it has the `/
 
 - `apiRouter(config, deps)`: mounts `/health`, the analyzer routes and the experiment routes. `deps` (`snapshotStore`, `experimentStore`, `runOptions`) exists for tests.
 - `healthRouter()`: the health route.
-- `analyzerRouter({servicesPath, store})`: `store` is `{save(doc), latest()}`; defaults to the `GraphSnapshot` model. Throws if `servicesPath` is empty.
+- `analyzerRouter({servicesPath, store, experiments})`: `store` is `{save(doc), latest()}`, defaulting to the `GraphSnapshot` model; `experiments` is `{list(), samples(id)}`, the past runs, defaulting to the Mongo models. Throws if `servicesPath` is empty.
 - `experimentRouter({servicesPath, durations, pollIntervalMs, store, runOptions})`: `store` is `{create, update, insertSamples, list, get, samples}`; defaults to the Mongo models. Throws if `servicesPath` is empty or `durations` is missing.
 
 Tests: see [Testing](testing.md) (`tests/api/`).

@@ -20,11 +20,7 @@ All tests use `node:test`. API tests use `supertest`; view tests render with `re
 - `healthPoller.test.js`, `loadGenerator.test.js` and the smoke test start the real shop on ports 4000 to 4007. Run them one at a time, with nothing else on those ports.
 - The other tests use stubs or ephemeral ports.
 
-## Known failing test
-
-`br-tool/server/tests/unit/readme.test.js` currently fails 3 of its 6 tests (checked while writing this page). It expects README headings such as `## Architecture` and `## How Code0 was used`, the command `npm start --workspace @chaosgraph/br-server`, and a Code0 section containing only headings. The README has since been rewritten. The failures are in the test's expectations about the README, not in product code.
-
-This is the only test run while writing these pages. The descriptions below come from reading the test sources.
+The descriptions below come from reading the test sources.
 
 ## shared/test
 
@@ -33,6 +29,7 @@ This is the only test run while writing these pages. The descriptions below come
 | [serviceClient.test.js](https://github.com/RishiTez/chaosgraph/blob/main/shared/test/serviceClient.test.js) | `callService`: timeouts, refused connections, HTTP and invalid-JSON errors, per-dependency stats over a 10 s window, the `ok` flag at 50% errors, unknown services, argument validation, manifest resolution, and forwarding of method, headers and body. |
 | [chaosMiddleware.test.js](https://github.com/RishiTez/chaosgraph/blob/main/shared/test/chaosMiddleware.test.js) | Each fault type (error, kill, packet loss, overload) and its TTL expiry; clearing; defaults (intensity 0.5, TTL 60 s); validation; `/health` and `/chaos` are not faulted except that kill takes `/health` down; the overload cap releases after a burst; new fault types need one registry entry. |
 | [health.test.js](https://github.com/RishiTez/chaosgraph/blob/main/shared/test/health.test.js) | The sliding-window recorder: 10 s window edges, nearest-rank p95, argument and clock validation, bounded memory. |
+| [injectedLoss.test.js](https://github.com/RishiTez/chaosgraph/blob/main/shared/test/injectedLoss.test.js) | A request lost to packet loss (reset or hang) counts as one error; `/health` and `/chaos` do not; an ordinary client disconnect is not recorded. |
 | [mountHealth.test.js](https://github.com/RishiTez/chaosgraph/blob/main/shared/test/mountHealth.test.js) | The `/health` payload and state: error and p95 thresholds, soft versus hard dependency effect, 4xx counted as success, `/health` and `/chaos` excluded from stats, argument validation. |
 | [thresholds.test.js](https://github.com/RishiTez/chaosgraph/blob/main/shared/test/thresholds.test.js) | Threshold values match `AGENTS.md` 4.3 and the module exports constants only. |
 | [placeholder.test.js](https://github.com/RishiTez/chaosgraph/blob/main/shared/test/placeholder.test.js) | The workspace is named `@chaosgraph/shared`. |
@@ -43,7 +40,7 @@ Each test runs the service under test with real or stub dependencies on ephemera
 
 | File | What it proves |
 |---|---|
-| [gateway/test/gateway.test.js](https://github.com/RishiTez/chaosgraph/blob/main/services/gateway/test/gateway.test.js) | Routing and body forwarding; partial failure of browse, cart or admin; DOWN only when all three are stopped; 4xx pass-through; 404 shape; manifest group; `/health` never faulted. |
+| [gateway/test/gateway.test.js](https://github.com/RishiTez/chaosgraph/blob/main/services/gateway/test/gateway.test.js) | Routing and body forwarding; only the four shop routes are forwarded, so upstream `/chaos` and `/health` are unreachable; partial failure of browse, cart or admin; DOWN only when all three are stopped; 4xx pass-through; 404 shape; manifest group; `/health` never faulted. |
 | [gateway/test/timeouts.test.js](https://github.com/RishiTez/chaosgraph/blob/main/services/gateway/test/timeouts.test.js) | With hanging dependencies and default timeouts, each caller outwaits its callee, so browse still falls back and checkout reports cart's own error. |
 | [admin/test/admin.test.js](https://github.com/RishiTez/chaosgraph/blob/main/services/admin/test/admin.test.js) | `/admin/stats` mirrors db; fails within 1.5 s and reports DOWN when db is stopped; code matches manifest. |
 | [browse/test/browse.test.js](https://github.com/RishiTez/chaosgraph/blob/main/services/browse/test/browse.test.js) | Full response; soft fallbacks when recommender or cache fail or hang, or return bad data; hard failure without db; manifest match. |
@@ -57,7 +54,7 @@ Each test runs the service under test with real or stub dependencies on ephemera
 
 | File | What it proves |
 |---|---|
-| [shop.smoke.test.js](https://github.com/RishiTez/chaosgraph/blob/main/scripts/test/shop.smoke.test.js) | The launcher exposes ports 4000 to 4007, all services start HEALTHY, and a db fault under traffic propagates to dependents and clears after its TTL. |
+| [shop.smoke.test.js](https://github.com/RishiTez/chaosgraph/blob/main/scripts/test/shop.smoke.test.js) | The launcher exposes ports 4000 to 4007, the services listen on the IPv4 loopback only, all start HEALTHY, and a db fault under traffic propagates to dependents and clears after its TTL. |
 
 ## br-tool/server/test
 
@@ -73,24 +70,26 @@ Pure functions are checked against the literal shop and cyclic graphs in [fixtur
 | File | What it proves |
 |---|---|
 | [buildGraph.test.js](https://github.com/RishiTez/chaosgraph/blob/main/br-tool/server/tests/unit/buildGraph.test.js) | The 8 manifests produce the shop fixture, independent of order; no mutation; invalid input rejected. |
-| [findCycles.test.js](https://github.com/RishiTez/chaosgraph/blob/main/br-tool/server/tests/unit/findCycles.test.js) | Exact cycle paths, hard versus soft severity, self-loops, disjoint cycles. |
+| [findCycles.test.js](https://github.com/RishiTez/chaosgraph/blob/main/br-tool/server/tests/unit/findCycles.test.js) | Exact cycle paths, hard versus soft severity, self-loops, disjoint cycles, and a hard cycle overlapping a soft one (checked over all 3-node graphs). |
 | [evaluationOrder.test.js](https://github.com/RishiTez/chaosgraph/blob/main/br-tool/server/tests/unit/evaluationOrder.test.js) | Dependencies come first; stuck nodes are reported for cycles; deterministic. |
 | [predictStates.test.js](https://github.com/RishiTez/chaosgraph/blob/main/br-tool/server/tests/unit/predictStates.test.js) | Propagation rules, the gateway redundancy group, soft DEGRADED not propagating, undefined state behind cycles. |
 | [blastRadius.test.js](https://github.com/RishiTez/chaosgraph/blob/main/br-tool/server/tests/unit/blastRadius.test.js) | Reverse reachability, target excluded, terminates on cycles. |
 | [classifyHealth.test.js](https://github.com/RishiTez/chaosgraph/blob/main/br-tool/server/tests/unit/classifyHealth.test.js) | Threshold boundaries, soft dependency rule, parity with `shared/health.js`. |
 | [faultToState.test.js](https://github.com/RishiTez/chaosgraph/blob/main/br-tool/server/tests/unit/faultToState.test.js) | Each fault's predicted own state. |
 | [inferEdgeType.test.js](https://github.com/RishiTez/chaosgraph/blob/main/br-tool/server/tests/unit/inferEdgeType.test.js) | Hard or soft inference from kill observations. |
+| [killObservations.test.js](https://github.com/RishiTez/chaosgraph/blob/main/br-tool/server/tests/unit/killObservations.test.js) | Observations from kill runs: direct callers only, none without evidence, unattributable or partly failing callers skipped. |
+| [env.test.js](https://github.com/RishiTez/chaosgraph/blob/main/br-tool/server/tests/unit/env.test.js) | `POLL_INTERVAL_MS` of 800 or less is rejected at startup. |
 | [computeDrift.test.js](https://github.com/RishiTez/chaosgraph/blob/main/br-tool/server/tests/unit/computeDrift.test.js) | Undeclared, stale and type-mismatch drift; input validation. |
 | [scanServices.test.js](https://github.com/RishiTez/chaosgraph/blob/main/br-tool/server/tests/unit/scanServices.test.js) | The AST scan finds the 12 shop edges; ignores comments and strings; warns on non-literal names; throws on unparsable files. |
 | [experimentRunner.test.js](https://github.com/RishiTez/chaosgraph/blob/main/br-tool/server/tests/unit/experimentRunner.test.js) | Phase order, revert on errors and aborts, no revert before inject, recovery exit conditions. |
 | [shopViewState.test.js](https://github.com/RishiTez/chaosgraph/blob/main/br-tool/server/tests/unit/shopViewState.test.js) | Storefront view states, outage detection, log bound, price format, `shopRequest` never throwing, section fallbacks and the error boundary. |
-| [readme.test.js](https://github.com/RishiTez/chaosgraph/blob/main/br-tool/server/tests/unit/readme.test.js) | README content, commands and screenshot links (see the failure above). |
+| [readme.test.js](https://github.com/RishiTez/chaosgraph/blob/main/br-tool/server/tests/unit/readme.test.js) | README sections, commands, screenshot links, known limits and the 3 to 5 Code0 task descriptions. |
 
 ## br-tool/server/tests/integration
 
 | File | What it proves |
 |---|---|
-| [experimentRunner.test.js](https://github.com/RishiTez/chaosgraph/blob/main/br-tool/server/tests/integration/experimentRunner.test.js) | A full run on two stubs: phase tags, predicted and observed, fault cleared on error and abort, hard cycle blocks while a soft one does not. |
+| [experimentRunner.test.js](https://github.com/RishiTez/chaosgraph/blob/main/br-tool/server/tests/integration/experimentRunner.test.js) | A full run on two stubs: phase tags, predicted and observed, fault cleared on error and abort, hard cycle blocks while a soft one does not, and a poller that cannot be built leaves the run `failed`. |
 | [healthPoller.test.js](https://github.com/RishiTez/chaosgraph/blob/main/br-tool/server/tests/integration/healthPoller.test.js) | Against the real shop and MongoDB: samples stored, a killed service shows DOWN within 2 samples, a hung one does not delay others. |
 | [loadGenerator.test.js](https://github.com/RishiTez/chaosgraph/blob/main/br-tool/server/tests/integration/loadGenerator.test.js) | Traffic reaches every service and all 12 edges; rate changes; open-loop sending; input validation. |
 | [models.test.js](https://github.com/RishiTez/chaosgraph/blob/main/br-tool/server/tests/integration/models.test.js) | Server startup with MongoDB, model round trips and index, schema rejection, missing `MONGO_URI` message. |
@@ -99,7 +98,7 @@ Pure functions are checked against the literal shop and cyclic graphs in [fixtur
 
 | File | What it proves |
 |---|---|
-| [analyze.test.js](https://github.com/RishiTez/chaosgraph/blob/main/br-tool/server/tests/api/analyze.test.js) | Snapshot endpoints; the shop as shipped has no cycles or drift; adding a bad call yields an error cycle and drift; body rejected. |
+| [analyze.test.js](https://github.com/RishiTez/chaosgraph/blob/main/br-tool/server/tests/api/analyze.test.js) | Snapshot endpoints; the shop as shipped has no cycles or drift; adding a bad call yields an error cycle and drift; a completed kill run yields observed edges and `type-mismatch` drift; body rejected. |
 | [experiments.test.js](https://github.com/RishiTez/chaosgraph/blob/main/br-tool/server/tests/api/experiments.test.js) | Start, poll, abort, 409 cases, input validation, durations and fault TTL, on two stubs without MongoDB. |
 | [shopForwarder.test.js](https://github.com/RishiTez/chaosgraph/blob/main/br-tool/server/tests/api/shopForwarder.test.js) | The allowlist, no forwarding of queries or headers, body validation, 502 and 504 cases, static files, and nested timeouts. |
 | [client.test.js](https://github.com/RishiTez/chaosgraph/blob/main/br-tool/server/tests/api/client.test.js) | React UMD and client files served, API helper errors, experiment list rendering, no Vite or JSX anywhere. |

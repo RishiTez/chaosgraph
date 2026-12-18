@@ -32,6 +32,7 @@ An edge `from -> to` means **from depends on to**.
 | `faultToState.js` | `faultToState(fault)`, `FAULT_TYPES` | [Health classification and faults](health.md) |
 | `predictStates.js` | `predictStates(graph, ownStates)` | [State prediction](prediction.md) |
 | `computeDrift.js` | `computeDrift(code, manifest, observed)` | [Drift and edge-type inference](drift.md) |
+| `killObservations.js` | `killObservations(edges, runs)` | [Drift and edge-type inference](drift.md) |
 | `inferEdgeType.js` | `inferEdgeType(observations)` | [Drift and edge-type inference](drift.md) |
 
 ## Who calls what
@@ -41,6 +42,8 @@ flowchart LR
   analyze[POST /analyze] --> buildGraph
   analyze --> findCycles
   analyze --> computeDrift
+  analyze --> killObservations
+  analyze --> inferEdgeType
   runner[experiment runner] --> buildGraph
   runner --> findCycles
   runner --> faultToState
@@ -50,7 +53,7 @@ flowchart LR
   predictStates --> evaluationOrder
 ```
 
-`blastRadius` and `inferEdgeType` are implemented and unit-tested, but no application code calls them.
+`blastRadius` is implemented and unit-tested, but no application code calls it.
 
 ## Test fixtures
 

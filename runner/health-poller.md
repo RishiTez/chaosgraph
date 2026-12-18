@@ -20,7 +20,7 @@ Reads `<servicesDir>/<name>/manifest.json` for every subfolder and returns `[{na
 | `getPhase` | required | function returning a phase name |
 | `targets` | required | non-empty array |
 | `intervalMs` | 1000 | positive integer |
-| `timeoutMs` | 800 | positive integer below `intervalMs`, so ticks do not overlap |
+| `timeoutMs` | 800 (`POLL_TIMEOUT_MS` from [`config/polling.js`](https://github.com/RishiTez/chaosgraph/blob/main/br-tool/server/src/config/polling.js)) | positive integer below `intervalMs`, so ticks do not overlap |
 | `fetchFn`, `now` | `fetch`, `Date.now` | |
 | `insertMany` | `Sample.insertMany` | |
 
