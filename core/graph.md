@@ -34,7 +34,7 @@ Orders nodes so that every dependency comes before its dependents (Kahn's algori
 
 Source: [`blastRadius.js`](https://github.com/RishiTez/chaosgraph/blob/main/br-tool/server/src/core/blastRadius.js)
 
-Returns every service that can reach `target`, found by breadth-first search along edges backwards. The result is sorted and never contains the target. A visited set makes it terminate on cycles. It throws if the target or an edge endpoint is unknown. It ignores edge types and groups, so it is an upper bound on what could be affected. No application code calls it.
+Returns every service that can reach `target`, found by breadth-first search along edges backwards. The result is sorted and never contains the target. A visited set makes it terminate on cycles. It throws if the target or an edge endpoint is unknown. It ignores edge types and groups, so it is an upper bound on what could be affected. The [MCP server](../mcp.md) returns it from `inspect_service`; nothing else in the application calls it.
 
 ## Tests
 

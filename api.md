@@ -7,6 +7,8 @@ nav_order: 9
 
 The BR tool server listens on port 4100 by default. It serves this API under `/api`, a narrow shop forwarder under `/shop-api`, and the two [user interfaces](ui/index.md). See [Server, config and data model](server.md) for how it is wired.
 
+AI agents use the [MCP server](mcp.md) instead. It speaks over stdio and is not part of this HTTP API, though two of its tools `GET` it.
+
 Source: [routes/index.js](https://github.com/RishiTez/chaosgraph/blob/main/br-tool/server/src/routes/index.js), [api/routes.js](https://github.com/RishiTez/chaosgraph/blob/main/br-tool/server/src/api/routes.js), [routes/health.js](https://github.com/RishiTez/chaosgraph/blob/main/br-tool/server/src/routes/health.js), [shop/forwarder.js](https://github.com/RishiTez/chaosgraph/blob/main/br-tool/server/src/shop/forwarder.js).
 
 ## Conventions

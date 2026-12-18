@@ -14,6 +14,8 @@ nav_order: 3
 ```mermaid
 flowchart TB
   user["Browser"]
+  agent["AI agent"]
+  mcp["MCP server (stdio, read-only)"]
   subgraph br["BR server (port 4100)"]
     ui["Static UI and /shop"]
     api["/api routes"]
@@ -45,9 +47,13 @@ flowchart TB
   api --> mongo
   run --> mongo
   poll --> mongo
+  agent <-- "stdio" --> mcp
+  mcp --> src
+  mcp --> core
+  mcp -- "GET experiments" --> api
 ```
 
-The BR server is one Express process, so the UI and API share an origin. The `core/` functions do no I/O and read no clock, which lets them be tested against fixtures.
+The BR server is one Express process, so the UI and API share an origin. The [MCP server](mcp.md) is a separate process that the agent's client starts; it is not served over HTTP. The `core/` functions do no I/O and read no clock, which lets them be tested against fixtures.
 
 ## The shop
 
@@ -252,7 +258,8 @@ package.json          npm workspaces
 scripts/              start.js (everything), shop.js (shop only), test/
 shared/               serviceClient, chaosMiddleware, health, thresholds
 services/<name>/      index.js, manifest.json, test/
-br-tool/server/src/   core/, analyzer/, runner/, api/, routes/, shop/, models/, config/, middleware/
+.mcp.json             registers the MCP server
+br-tool/server/src/   core/, analyzer/, runner/, api/, routes/, shop/, mcp/, models/, config/, middleware/
 br-tool/server/tests/ unit/, integration/, api/, fixtures/
 br-tool/server/test/  two further test files
 br-tool/client/       React UI served as static ES modules
@@ -282,7 +289,7 @@ docs/screenshots/     images used by the README
 - **In-memory `db` service.** Carts, orders and view counts are lost on restart. Cart updates are not locked, and checkout is not atomic.
 - **Traffic-dependent observation.** A dependency that no synthetic flow exercises in time can show as unaffected although the prediction says otherwise.
 - **Observed edge types need completed kill runs.** An edge with no usable evidence gets no observed type, so it cannot show `type-mismatch` drift. Results appear at the next Analyze.
-- `blastRadius` is used only by tests.
+- `blastRadius` is used only by the [MCP server](mcp.md) and tests.
 - **No discovery run or combined kill.** Redundancy groups cannot be learned from single kills.
 - **Stopping the BR server mid-run** does not abort the experiment: the fault remains until its TTL ends and the record stays `running`.
 - **Launchers killed with SIGKILL** leave child processes running.

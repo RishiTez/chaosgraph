@@ -1,6 +1,6 @@
 ---
 title: Testing
-nav_order: 12
+nav_order: 13
 ---
 
 # Testing
@@ -100,6 +100,7 @@ Pure functions are checked against the literal shop and cyclic graphs in [fixtur
 |---|---|
 | [analyze.test.js](https://github.com/RishiTez/chaosgraph/blob/main/br-tool/server/tests/api/analyze.test.js) | Snapshot endpoints; the shop as shipped has no cycles or drift; adding a bad call yields an error cycle and drift; a completed kill run yields observed edges and `type-mismatch` drift; body rejected. |
 | [experiments.test.js](https://github.com/RishiTez/chaosgraph/blob/main/br-tool/server/tests/api/experiments.test.js) | Start, poll, abort, 409 cases, input validation, durations and fault TTL, on two stubs without MongoDB. |
+| [mcp.test.js](https://github.com/RishiTez/chaosgraph/blob/main/br-tool/server/tests/api/mcp.test.js) | The MCP tools against the real shop sources and a temporary services folder, the experiment tools with a stubbed BR tool, argument errors, through the MCP client over an in-memory transport (not stdio). |
 | [shopForwarder.test.js](https://github.com/RishiTez/chaosgraph/blob/main/br-tool/server/tests/api/shopForwarder.test.js) | The allowlist, no forwarding of queries or headers, body validation, 502 and 504 cases, static files, and nested timeouts. |
 | [client.test.js](https://github.com/RishiTez/chaosgraph/blob/main/br-tool/server/tests/api/client.test.js) | React UMD and client files served, API helper errors, experiment list rendering, no Vite or JSX anywhere. |
 | [experimentPage.test.js](https://github.com/RishiTez/chaosgraph/blob/main/br-tool/server/tests/api/experimentPage.test.js) | The form and run controller: a live cache kill, 409 display, intensity rules, abort, graph replacement races, duration prefill. |

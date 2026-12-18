@@ -47,6 +47,8 @@ MONGO_URI=mongodb://127.0.0.1:27017/chaosgraph npm start --workspace @chaosgraph
 
 In the UI, press **Analyze**, pick a target, fault type, intensity and phase durations, start the run, and read the resilience summary when it finishes.
 
+To let an AI agent analyze the system, see [MCP server](mcp.md). It reads `SERVICES_PATH` and `BR_URL` (default `http://127.0.0.1:4100`), separately from the BR server's variables below.
+
 ## Test
 
 Tests use `node --test`.
@@ -79,17 +81,18 @@ MONGO_URI=mongodb://127.0.0.1:27017/chaosgraph_test \
 | `@chaosgraph/br-server` | `start` | `node src/server.js` |
 | `@chaosgraph/br-server` | `dev` | `node --watch --env-file-if-exists=.env src/server.js` |
 | `@chaosgraph/br-server` | `test` | `node --test` |
+| `@chaosgraph/br-server` | `mcp` | `node src/mcp/index.js` |
 | `@chaosgraph/br-client` | `start`, `build`, `test`, `eject` | `react-scripts ...` (unused, see below) |
 
 ## Workspaces and dependencies
 
-The root [`package.json`](https://github.com/RishiTez/chaosgraph/blob/main/package.json) declares the workspaces `shared`, `services/*`, `br-tool/server` and `br-tool/client`. All packages are private, and all except the client set `"type": "module"`.
+The root [`package.json`](https://github.com/RishiTez/chaosgraph/blob/main/package.json) declares the workspaces `shared`, `services/*`, `br-tool/server` and `br-tool/client`. All packages are private, and all set `"type": "module"`.
 
 | Package | Dependencies |
 |---|---|
 | [`shared`](https://github.com/RishiTez/chaosgraph/blob/main/shared/package.json) | none declared (its chaos middleware imports `express`, which is resolved from the hoisted install). Exports every top-level `*.js` file by name |
 | [services](https://github.com/RishiTez/chaosgraph/tree/main/services) | `@chaosgraph/shared`, `express` 5 |
-| [`br-server`](https://github.com/RishiTez/chaosgraph/blob/main/br-tool/server/package.json) | `@chaosgraph/shared`, `express` 5, `mongoose` 8, `acorn`, `acorn-walk`, `cors`, `helmet`, `react` and `react-dom` 18; dev: `supertest` |
+| [`br-server`](https://github.com/RishiTez/chaosgraph/blob/main/br-tool/server/package.json) | `@chaosgraph/shared`, `express` 5, `mongoose` 8, `acorn`, `acorn-walk`, `cors`, `helmet`, `@modelcontextprotocol/sdk`, `zod`, `react` and `react-dom` 18; dev: `supertest` |
 | [`br-client`](https://github.com/RishiTez/chaosgraph/blob/main/br-tool/client/package.json) | React 19, `react-scripts`, testing libraries |
 
 The client's `package.json` scripts and dependencies are left over from Create React App. The application does not use them: the BR server serves `br-tool/client` as static files with its own React 18. They are still installed by `npm install`.

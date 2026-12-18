@@ -5,7 +5,7 @@ nav_order: 7
 
 # Analyzer
 
-Source: [`scanServices.js`](https://github.com/RishiTez/chaosgraph/blob/main/br-tool/server/src/analyzer/scanServices.js)
+Source: [`scanServices.js`](https://github.com/RishiTez/chaosgraph/blob/main/br-tool/server/src/analyzer/scanServices.js), [`buildSnapshot.js`](https://github.com/RishiTez/chaosgraph/blob/main/br-tool/server/src/analyzer/buildSnapshot.js)
 
 The analyzer finds dependency edges by parsing each service's source into a syntax tree (`acorn`, `acorn-walk`) and looking for `callService` calls. Only the tree is inspected, so text in comments or strings never matches. No service code is executed.
 
@@ -38,7 +38,11 @@ flowchart LR
   scan --> drift[computeDrift]
 ```
 
-Two callers merge the edges the same way: `POST /analyze` in [`api/routes.js`](https://github.com/RishiTez/chaosgraph/blob/main/br-tool/server/src/api/routes.js), and the [experiment runner](runner/index.md) pre-check. The manifest supplies the type; a code edge with no manifest entry is treated as `hard`, the conservative choice because it can only raise a cycle to an error. `POST /analyze` also compares the result with edge types [observed in kill runs](core/drift.md). Both callers discard `warnings`, so an unresolved call is not shown to the user.
+`POST /analyze` in [`api/routes.js`](https://github.com/RishiTez/chaosgraph/blob/main/br-tool/server/src/api/routes.js) and the [MCP server](mcp.md) get the merged graph from `buildSnapshot`; the [experiment runner](runner/index.md) pre-check merges the edges the same way itself. The manifest supplies the type; a code edge with no manifest entry is treated as `hard`, the conservative choice because it can only raise a cycle to an error. `POST /analyze` also compares the result with edge types [observed in kill runs](core/drift.md). `POST /analyze` and the runner discard `warnings`; the MCP server returns them.
+
+## buildSnapshot(servicesDir, {withGroups})
+
+Scans the services and returns `{edges, graph, cycles, drift, warnings, codeEdges, manifestEdges}`, with drift comparing code and manifests only. `withGroups` also reads redundancy groups and makes every service with a manifest a node. `withObserved(snapshot, observed)` returns a new snapshot with the observed edges added and drift recomputed against them; cycles are unchanged.
 
 ## Tests
 

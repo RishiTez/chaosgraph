@@ -12,6 +12,8 @@ The repository holds two things:
 - A **dummy shop** of 8 real Express processes that call each other over HTTP.
 - A **blast radius (BR) tool** that reads the shop's source and manifests, predicts the effect of a fault, injects it, samples every service's health once a second, and compares the observed damage with the prediction.
 
+The tool also has a read-only [MCP server](mcp.md), so an AI agent can query the graph, predict failures and read past runs.
+
 ## The three views
 
 The same dependency graph is looked at three ways. Edge convention everywhere: **A -> B means "A depends on B".**
@@ -43,6 +45,8 @@ The third view is used twice: each run compares predicted and observed **service
 | Home | This overview |
 | [Getting started](getting-started.md) | Prerequisites, install, run, test, every script and environment variable |
 | [Architecture](architecture.md) | System diagrams, request and experiment flows, state rules, repository layout, limits and design decisions |
+| [HTTP API](api.md) | Every endpoint of the BR server |
+| [MCP server](mcp.md) | The stdio tools for AI agents: arguments, results, how to connect |
 
 Any further reference pages are listed in the sidebar.
 

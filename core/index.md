@@ -24,6 +24,7 @@ An edge `from -> to` means **from depends on to**.
 
 | File | Export | Page |
 |---|---|---|
+| `faultNames.js` | `FAULT_NAMES`, `defaultIntensity(faultType)`: constants shared by the runner and the MCP server | [MCP server](../mcp.md) |
 | `buildGraph.js` | `buildGraph(manifests)` | [Graph construction and traversal](graph.md) |
 | `evaluationOrder.js` | `evaluationOrder(graph)` | [Graph construction and traversal](graph.md) |
 | `blastRadius.js` | `blastRadius(graph, target)` | [Graph construction and traversal](graph.md) |
@@ -53,7 +54,7 @@ flowchart LR
   predictStates --> evaluationOrder
 ```
 
-`blastRadius` is implemented and unit-tested, but no application code calls it.
+`blastRadius` is called only by the [MCP server](../mcp.md). That server also calls `evaluationOrder`, `faultToState`, `predictStates`, and `findCycles`, `buildGraph` and `computeDrift` through `analyzer/buildSnapshot.js`.
 
 ## Test fixtures
 
