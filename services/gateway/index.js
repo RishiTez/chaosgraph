@@ -1,14 +1,14 @@
-// gateway service (AGENTS.md 3.1): routes /browse/*, /cart/* and /admin/* to the matching front
-// service through callService. All three dependencies are soft and form a redundancy group (at
-// least one must be up), declared in manifest.json.
+// gateway service (AGENTS.md 3.1): forwards the four shop routes to the matching front service
+// through callService. All three dependencies are soft and form a redundancy group (at least one
+// must be up), declared in manifest.json.
 //
 // Each route's call is wrapped on its own: a failing target gives a 502 for that route only and the
 // gateway stays up. A 5xx is recorded by the health timing middleware, so when all three targets
 // fail every route is 502, the inbound errorRate reaches 100% and /health reports DOWN
 // (AGENTS.md 4.3 rule 1). One failing target leaves the rate low, so the gateway is not DOWN.
 //
-// Path mapping: /browse/<rest> -> browse /<rest> (browse serves /products at its root);
-// /cart/* and /admin/* are forwarded unchanged, because cart and admin serve under those prefixes.
+// It is not a proxy: each route is a fixed method and a fixed upstream path, and nothing from the
+// client's path or query is sent upstream, so an upstream's /chaos and /health are unreachable here.
 //
 // Upstream 4xx passes through with its status (UPSTREAM_REJECTED); anything else is 502
 // (UPSTREAM_UNAVAILABLE), timeouts included. KNOWN LIMIT: serviceClient returns only a parsed
@@ -70,24 +70,22 @@ export function createApp({
   });
   app.use(express.json());
 
-  // One entry per front service. Each `call` has a literal service name.
-  const routes = {
-    browse: { prefix: '/browse', call: (path, opts) => callService('browse', path, opts), strip: true },
-    cart: { prefix: '/cart', call: (path, opts) => callService('cart', path, opts), strip: false },
-    admin: { prefix: '/admin', call: (path, opts) => callService('admin', path, opts), strip: false },
-  };
+  // One entry per shop route. Each `call` has a literal service name.
+  const routes = [
+    { method: 'get', path: '/browse/products', call: (opts) => callService('browse', '/products', opts) },
+    { method: 'get', path: '/admin/stats', call: (opts) => callService('admin', '/admin/stats', opts) },
+    { method: 'post', path: '/cart/add', call: (opts) => callService('cart', '/cart/add', opts) },
+    { method: 'post', path: '/cart/checkout', call: (opts) => callService('cart', '/cart/checkout', opts) },
+  ];
 
-  for (const { prefix, call, strip } of Object.values(routes)) {
-    app.all([prefix, `${prefix}/*splat`], async (req, res) => {
-      const search = req.originalUrl.includes('?') ? req.originalUrl.slice(req.originalUrl.indexOf('?')) : '';
-      const rest = req.path.slice(strip ? prefix.length : 0);
-      const target = (rest === '' ? '/' : rest) + search;
-      const opts = { method: req.method };
-      if (req.method !== 'GET' && req.method !== 'HEAD' && req.body !== undefined && Object.keys(req.body).length > 0) {
+  for (const { method, path, call } of routes) {
+    app[method](path, async (req, res) => {
+      const opts = { method: method.toUpperCase() };
+      if (method === 'post' && req.body !== undefined && Object.keys(req.body).length > 0) {
         opts.body = req.body;
       }
       try {
-        return res.json(await call(target, opts));
+        return res.json(await call(opts));
       } catch (err) {
         return sendUpstreamError(res, err);
       }
@@ -110,7 +108,9 @@ export function createApp({
 // Listen only when run directly (npm start), so tests can use createApp() on an ephemeral port.
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const manifest = loadManifest();
-  createApp({ manifest }).listen(manifest.port, () => {
+  // Loopback by default: single-host project and /chaos is unauthenticated.
+  const host = process.env.SHOP_HOST || '127.0.0.1';
+  createApp({ manifest }).listen(manifest.port, host, () => {
     console.log(`gateway listening on ${manifest.port}`);
   });
 }

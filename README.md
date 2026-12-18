@@ -125,7 +125,7 @@ npm start
 
 If something is already listening on port 27017, the script uses that MongoDB and leaves it running. Otherwise it starts `mongod` itself (it must be on your `PATH`), keeps the data in `.mongo-data/`, and stops it on exit. To use a different database, set `MONGO_URI` or create `br-tool/server/.env`; the script then starts no MongoDB. To run only the shop, use `npm run shop`.
 
-Then open <http://localhost:4100>. Other settings are in `br-tool/server/.env.example` (`PORT`, `CORS_ORIGINS`, `SERVICES_PATH`) and can also be set through `POLL_INTERVAL_MS`, `BASELINE_MS`, `HOLD_MS` and `RECOVERY_MAX_MS` (the last three are the default phase durations, in milliseconds; whole seconds within the limits below).
+Then open <http://localhost:4100>. Other settings are in `br-tool/server/.env.example` (`PORT`, `CORS_ORIGINS`, `SERVICES_PATH`) and can also be set through `POLL_INTERVAL_MS`, `BASELINE_MS`, `HOLD_MS` and `RECOVERY_MAX_MS` (the last three are the default phase durations, in milliseconds; whole seconds within the limits below). `POLL_INTERVAL_MS` must be above 800. The shop services listen on `127.0.0.1`; set `SHOP_HOST` to change that (`/chaos` has no authentication).
 
 In the UI:
 

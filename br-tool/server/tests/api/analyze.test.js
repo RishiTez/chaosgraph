@@ -13,6 +13,11 @@ let tmp;
 let servicesDir;
 let app;
 const saved = [];
+let runs = [];
+const experimentStore = {
+  list: async () => runs,
+  samples: async (id) => runs.find((r) => r._id === id).samples,
+};
 const store = {
   save: async (doc) => {
     saved.push(doc);
@@ -31,7 +36,7 @@ before(() => {
       cpSync(path.join(realServices, d.name, f), path.join(servicesDir, d.name, f));
     }
   }
-  app = createApp(loadConfig({ NODE_ENV: 'test', PORT: '0', SERVICES_PATH: servicesDir }), { snapshotStore: store });
+  app = createApp(loadConfig({ NODE_ENV: 'test', PORT: '0', SERVICES_PATH: servicesDir }), { snapshotStore: store, experimentStore });
 });
 after(() => rmSync(tmp, { recursive: true, force: true }));
 
@@ -76,4 +81,30 @@ test('POST /analyze rejects a request body', async () => {
   const res = await request(app).post('/api/analyze').send({ x: 1 });
   assert.equal(res.status, 400);
   assert.ok(res.body.error.message);
+});
+
+test('a completed kill experiment yields observed edges and type-mismatch drift', async () => {
+  const sample = (phase, service, state) => ({ phase, service, state });
+  const samples = [
+    ...['browse', 'recommender', 'cache'].map((s) => sample('BASELINE', s, 'HEALTHY')),
+    sample('HOLD', 'cache', 'DOWN'),
+    sample('HOLD', 'recommender', 'HEALTHY'), // declared hard, survived the kill
+    sample('HOLD', 'browse', 'DEGRADED'),
+  ];
+  const run = { _id: 'k1', target: 'cache', faultType: 'kill', status: 'completed', samples };
+  runs = [run, { ...run, _id: 'k2', status: 'aborted' }, { ...run, _id: 'k3', faultType: 'overload' }];
+  try {
+    const res = await request(app).post('/api/analyze');
+    assert.equal(res.status, 201);
+    assert.deepEqual(res.body.edges.filter((e) => e.source === 'observed'), [
+      { from: 'browse', to: 'cache', type: 'soft', source: 'observed' },
+      { from: 'recommender', to: 'cache', type: 'soft', source: 'observed' },
+    ]);
+    assert.deepEqual(res.body.drift, [
+      { kind: 'type-mismatch', from: 'recommender', to: 'cache', declared: 'hard', observed: 'soft' },
+    ]);
+    assert.deepEqual(res.body.cycles, []);
+  } finally {
+    runs = [];
+  }
 });

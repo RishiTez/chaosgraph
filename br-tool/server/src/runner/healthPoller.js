@@ -3,9 +3,9 @@ import path from 'node:path';
 import { classifyHealth } from '../core/classifyHealth.js';
 import { PHASES } from '../models/experiment.js';
 import { Sample } from '../models/sample.js';
+import { POLL_TIMEOUT_MS } from '../config/polling.js';
 
 const DEFAULT_INTERVAL_MS = 1000;
-const DEFAULT_TIMEOUT_MS = 800; // must stay below the interval so one tick never overlaps the next
 
 function fail(message) {
   throw new TypeError(`healthPoller: ${message}`);
@@ -62,7 +62,7 @@ export function createHealthPoller({
   getPhase,
   targets,
   intervalMs = DEFAULT_INTERVAL_MS,
-  timeoutMs = DEFAULT_TIMEOUT_MS,
+  timeoutMs = POLL_TIMEOUT_MS,
   fetchFn = fetch,
   now = Date.now,
   insertMany = (docs) => Sample.insertMany(docs),

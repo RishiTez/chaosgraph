@@ -14,6 +14,10 @@ export const WINDOW_MS = 10_000;
 
 const P95 = 0.95;
 
+// Set to true on a response by a fault that deliberately loses the request (packet loss), so the
+// timing middleware can tell an injected loss from an ordinary client disconnect.
+export const INJECTED_LOSS = Symbol('chaosgraph.injectedLoss');
+
 /**
  * Create an independent recorder (one for inbound requests, one per dependency).
  * now() must return a finite number of milliseconds and must never go backwards;
@@ -165,6 +169,8 @@ const UNTIMED_PATHS = new Set(['/health', '/chaos']);
  * Add inbound request timing and the deep GET /health to an Express-style app.
  * Mount this BEFORE the chaos middleware so /health is never faulted.
  * A request is a failure when it finishes with status >= 500; 4xx is a client error, not a service fault.
+ * A request marked INJECTED_LOSS never finishes; it is recorded as one failure when its connection
+ * closes. Other requests that close without finishing are not recorded.
  * @param {{ use: Function, get: Function }} app
  * @param {{
  *   manifest: object,
@@ -191,8 +197,15 @@ export function mountHealth(app, { manifest, dependencyStats, inbound, now = () 
   app.use((req, res, next) => {
     if (UNTIMED_PATHS.has(req.path)) return next();
     const startedAt = now();
-    res.once('finish', () => {
-      recorder.record(res.statusCode < 500, Math.max(0, now() - startedAt));
+    let recorded = false;
+    const recordOnce = (ok) => {
+      if (recorded) return;
+      recorded = true;
+      recorder.record(ok, Math.max(0, now() - startedAt));
+    };
+    res.once('finish', () => recordOnce(res.statusCode < 500));
+    res.once('close', () => {
+      if (res[INJECTED_LOSS]) recordOnce(false);
     });
     return next();
   });

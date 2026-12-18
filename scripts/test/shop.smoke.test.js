@@ -50,6 +50,13 @@ describe('shop smoke test', () => {
     assert.deepEqual(Object.values(shop.ports).sort(), [4000, 4001, 4002, 4003, 4004, 4005, 4006, 4007]);
   });
 
+  // A wildcard listen also answers on ::1; a 127.0.0.1 listen does not. /chaos is unauthenticated.
+  test('services listen on the IPv4 loopback only', async () => {
+    for (const name of SERVICES) {
+      await assert.rejects(fetch(`http://[::1]:${shop.ports[name]}/health`), name);
+    }
+  });
+
   test('all 8 report HEALTHY at rest', async () => {
     const h = await healthAll();
     for (const name of SERVICES) assert.equal(h[name].state, 'HEALTHY', `${name}: ${JSON.stringify(h[name])}`);
