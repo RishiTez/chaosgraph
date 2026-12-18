@@ -12,13 +12,17 @@ The repository holds a dummy shop (8 real Express processes) and the blast-radiu
 
 ## Screenshots
 
-A `kill` fault on `db`, during the HOLD phase (red = DOWN, amber = DEGRADED, green = HEALTHY; solid edge = hard dependency, dashed = soft):
+The BR tool during the HOLD phase of a `kill` fault on `db` (red = DOWN, amber = DEGRADED, green = HEALTHY; solid edge = hard dependency, dashed = soft):
 
 ![Live run](docs/screenshots/live-run.png)
 
 After the run: the timeline scrubber, the replayed graph, and the resilience summary with predicted versus observed blast radius. The red rows are real mismatches between prediction and observation, which is the point of the tool:
 
 ![Finished run](docs/screenshots/finished-run.png)
+
+The storefront at `/shop` while `recommender` is killed: products still load through the soft-dependency fallback, and the section reports itself Degraded (see [The storefront](#the-storefront)):
+
+![Storefront with recommender killed](docs/screenshots/storefront.png)
 
 ## Architecture
 
@@ -158,7 +162,7 @@ Without `MONGO_URI`, the two Mongo-backed test files fail with a clear message a
 - Single host: all processes run on one machine.
 - Faults are simulated at the HTTP layer (including packet loss), not the network layer.
 - The `db` service is an in-memory store; the shop does not use MongoDB. MongoDB is used by the BR tool only.
-- Observed edge types depend on traffic exercising each route. A dependency that no synthetic flow touches can show as "not affected" even when the prediction says it should be. The screenshot above shows this: with short phase durations, the observed blast radius of a `db` kill did not include `cache`, `payment` and `recommender`, while the prediction did.
+- Observed edge types depend on traffic exercising each route. A dependency that no synthetic flow touches can show as "not affected" even when the prediction says it should be. The finished-run screenshot above shows this: with the recommended phase durations, the observed blast radius of a `db` kill did not include `cache`, `payment` and `recommender`, while the prediction did.
 - Redundancy groups (gateway's any-of) cannot be learned from single kills; that needs a combined kill, which is not built.
 - The discovery run (killing each service in turn to infer edge types) is a stretch goal and is not part of this version.
 - If the shop launcher is killed with SIGKILL it cannot clean up, and its children keep running until stopped by hand.
