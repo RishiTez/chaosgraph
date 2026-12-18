@@ -4,6 +4,8 @@ import { scanServices } from '../analyzer/scanServices.js';
 import { buildGraph } from '../core/buildGraph.js';
 import { findCycles } from '../core/findCycles.js';
 import { computeDrift } from '../core/computeDrift.js';
+import { inferEdgeType } from '../core/inferEdgeType.js';
+import { killObservations } from '../core/killObservations.js';
 import mongoose from 'mongoose';
 import { GraphSnapshot, Experiment, Sample } from '../models/index.js';
 import { FAULT_TYPES } from '../models/experiment.js';
@@ -18,6 +20,17 @@ const mongoStore = {
   latest: async () => GraphSnapshot.findOne().sort({ createdAt: -1, _id: -1 }).lean(),
 };
 
+// Observed edges (AGENTS.md 4.5, 4.6) from the stored samples of every completed kill experiment.
+async function observedEdges(experiments, edges) {
+  const kills = (await experiments.list()).filter((x) => x.faultType === 'kill' && x.status === 'completed');
+  const runs = await Promise.all(
+    kills.map(async (x) => ({ target: x.target, samples: await experiments.samples(x._id) })),
+  );
+  return inferEdgeType(killObservations(edges, runs))
+    .filter((e) => e.type !== 'unknown')
+    .map((e) => ({ ...e, source: 'observed' }));
+}
+
 // Edge type used for a code edge that has no manifest entry. Code carries no hard/soft intent;
 // assuming hard is the conservative choice (it can only raise a cycle to "error", never hide one).
 const UNDECLARED_TYPE = 'hard';
@@ -27,11 +40,13 @@ const wrap = (fn) => (req, res, next) => fn(req, res).catch(next);
 
 /**
  * Analyzer routes. Handlers stay thin: scanning, graph building, cycles and drift are delegated.
- * In: {servicesPath, store?}. store is {save(doc) -> doc, latest() -> doc | null}.
+ * In: {servicesPath, store?, experiments?}. store is {save(doc) -> doc, latest() -> doc | null};
+ * experiments is {list(), samples(id)}, the past runs observed edges are inferred from.
+ * Observed edges feed drift and the snapshot only, never cycle detection.
  * POST /analyze (no body) -> 201 snapshot {edges, cycles, drift, createdAt}
  * GET  /graph             -> 200 latest snapshot, or 404 if none exists yet.
  */
-export function analyzerRouter({ servicesPath, store = mongoStore }) {
+export function analyzerRouter({ servicesPath, store = mongoStore, experiments = mongoExperimentStore }) {
   if (typeof servicesPath !== 'string' || servicesPath === '') {
     throw new Error('analyzerRouter: servicesPath must be a non-empty string');
   }
@@ -69,10 +84,12 @@ export function analyzerRouter({ servicesPath, store = mongoStore }) {
         })),
       );
 
+      const observed = await observedEdges(experiments, graph.edges);
+
       const saved = await store.save({
-        edges: [...manifestEdges, ...codeTyped].map(({ from, to, type, source }) => ({ from, to, type, source })),
+        edges: [...manifestEdges, ...codeTyped, ...observed].map(({ from, to, type, source }) => ({ from, to, type, source })),
         cycles: findCycles(graph),
-        drift: computeDrift(codeEdges, manifestEdges, []),
+        drift: computeDrift(codeEdges, manifestEdges, observed),
         createdAt: new Date(),
       });
       res.status(201).json(toResponse(saved));

@@ -1,5 +1,6 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
+import { request } from 'node:http';
 import express from 'express';
 import { createServiceClient } from '@chaosgraph/shared/serviceClient.js';
 import { createApp, loadManifest } from '../index.js';
@@ -128,6 +129,49 @@ test('unknown path: 404 with the JSON error shape', async () => {
   const r = await shop.get('/nope');
   assert.equal(r.status, 404);
   assert.equal(r.body.error.code, 'NOT_FOUND');
+});
+
+test('only the four shop routes are forwarded: upstream /chaos and /health are unreachable', async () => {
+  const seen = [];
+  const spy = express();
+  spy.use((req, res) => {
+    seen.push(`${req.method} ${req.url}`);
+    res.json({});
+  });
+  const upstream = await listen(spy);
+  const gw = await listen(
+    createApp({ client: createServiceClient({ resolvePort: () => upstream.address().port }) }),
+  );
+  // http.request, not fetch: fetch would collapse the dot segments before sending them.
+  const status = (method, path) =>
+    new Promise((resolve, reject) => {
+      const req = request({ host: '127.0.0.1', port: gw.address().port, method, path }, (res) => {
+        res.resume();
+        resolve(res.statusCode);
+      });
+      req.on('error', reject);
+      req.end();
+    });
+
+  for (const path of [
+    '/browse/chaos',
+    '/browse/health',
+    '/cart/%2e%2e/chaos',
+    '/cart/../chaos',
+    '/admin/%2E%2E/health',
+    '/browse/products/%2e%2e/chaos',
+    '/browse/products/../chaos',
+    '/cart',
+    '/admin/other',
+  ]) {
+    for (const method of ['GET', 'POST']) assert.equal(await status(method, path), 404, `${method} ${path}`);
+  }
+  assert.equal(await status('POST', '/browse/products'), 404);
+  assert.equal(await status('GET', '/cart/add'), 404);
+  assert.deepEqual(seen, []);
+
+  assert.equal(await status('GET', '/browse/products?x=/../chaos'), 200);
+  assert.deepEqual(seen, ['GET /products']);
 });
 
 test('manifest: three soft dependencies and the exact redundancy group', () => {

@@ -112,7 +112,9 @@ export function createApp({
 // Listen only when run directly (npm start), so tests can use createApp() on an ephemeral port.
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const manifest = loadManifest();
-  createApp({ manifest }).listen(manifest.port, () => {
+  // Loopback by default: single-host project and /chaos is unauthenticated.
+  const host = process.env.SHOP_HOST || '127.0.0.1';
+  createApp({ manifest }).listen(manifest.port, host, () => {
     console.log(`payment listening on ${manifest.port}`);
   });
 }

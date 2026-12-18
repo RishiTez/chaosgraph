@@ -1,4 +1,5 @@
 import { DURATION_LIMITS_SEC } from './durationLimits.js';
+import { POLL_TIMEOUT_MS } from './polling.js';
 
 const NODE_ENVS = ['development', 'test', 'production'];
 
@@ -20,6 +21,14 @@ function durationMs(env, key, field, fallback) {
   const { min, max } = DURATION_LIMITS_SEC[field];
   if (ms % 1000 !== 0 || ms < min * 1000 || ms > max * 1000) {
     fail(`${key} must be whole seconds between ${min * 1000} and ${max * 1000}, got "${env[key]}"`);
+  }
+  return ms;
+}
+
+function pollInterval(env) {
+  const ms = positiveInt(env, 'POLL_INTERVAL_MS', 1000);
+  if (ms <= POLL_TIMEOUT_MS) {
+    fail(`POLL_INTERVAL_MS must be greater than the ${POLL_TIMEOUT_MS} ms health probe timeout, got "${env.POLL_INTERVAL_MS}"`);
   }
   return ms;
 }
@@ -52,7 +61,7 @@ export function loadConfig(env = process.env) {
     corsOrigins,
     mongoUri,
     servicesPath,
-    pollIntervalMs: positiveInt(env, 'POLL_INTERVAL_MS', 1000),
+    pollIntervalMs: pollInterval(env),
     phaseDurationsMs: Object.freeze({
       baseline: durationMs(env, 'BASELINE_MS', 'baselineSec', 10000),
       hold: durationMs(env, 'HOLD_MS', 'holdSec', 30000),

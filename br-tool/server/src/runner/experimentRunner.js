@@ -367,55 +367,63 @@ export async function startExperiment({ target, faultType, intensity, ttlSec, ..
   const allSamples = [];
   let latestTick = [];
   let machine;
-  const poller = createHealthPoller({
-    experimentId,
-    getPhase: () => machine.getPhase(),
-    targets,
-    intervalMs: pollIntervalMs,
-    timeoutMs: pollTimeoutMs,
-    fetchFn,
-    insertMany: async (docs) => {
-      allSamples.push(...docs);
-      latestTick = docs;
-      await store.insertSamples(docs);
-    },
-  });
-  const load = createLoadGenerator({ baseUrl: gatewayUrl, rate: loadRate, fetchFn });
+  let poller;
+  let load;
+  // The record already says "running": if any part cannot be built, close it before rethrowing.
+  try {
+    poller = createHealthPoller({
+      experimentId,
+      getPhase: () => machine.getPhase(),
+      targets,
+      intervalMs: pollIntervalMs,
+      timeoutMs: pollTimeoutMs,
+      fetchFn,
+      insertMany: async (docs) => {
+        allSamples.push(...docs);
+        latestTick = docs;
+        await store.insertSamples(docs);
+      },
+    });
+    load = createLoadGenerator({ baseUrl: gatewayUrl, rate: loadRate, fetchFn });
 
-  machine = createExperimentRunner({
-    durations,
-    recoveryPollMs,
-    onPhase: (phase) => {
-      persist(() => store.update(experimentId, { phase }));
-      observer?.(phase);
-    },
-    startRecording: () => {
-      poller.start();
-      load.start();
-    },
-    inject: async () => {
-      await postChaos(fetchFn, portOf.get(target), {
-        type: faultName,
-        intensity: effectiveIntensity,
-        ttlSec: faultTtlSec,
-      });
-      // The load generator ramps its rate during an overload (AGENTS.md 3.2).
-      if (faultName === 'overload') load.setRate(loadRate * Math.max(1, effectiveIntensity));
-    },
-    revert: async () => {
-      load.setRate(loadRate);
-      await postChaos(fetchFn, portOf.get(target), {}); // an empty body clears the fault
-    },
-    stopRecording: async () => {
-      await load.stop();
-      await poller.stop();
-    },
-    // Only a tick tagged RECOVERY counts: a tick that began during REVERT but probed after the
-    // fault cleared would otherwise end RECOVERY with no RECOVERY samples recorded.
-    allHealthy: () =>
-      latestTick.length > 0 &&
-      latestTick.every((s) => s.phase === PHASES.RECOVERY && s.state === 'HEALTHY'),
-  });
+    machine = createExperimentRunner({
+      durations,
+      recoveryPollMs,
+      onPhase: (phase) => {
+        persist(() => store.update(experimentId, { phase }));
+        observer?.(phase);
+      },
+      startRecording: () => {
+        poller.start();
+        load.start();
+      },
+      inject: async () => {
+        await postChaos(fetchFn, portOf.get(target), {
+          type: faultName,
+          intensity: effectiveIntensity,
+          ttlSec: faultTtlSec,
+        });
+        // The load generator ramps its rate during an overload (AGENTS.md 3.2).
+        if (faultName === 'overload') load.setRate(loadRate * Math.max(1, effectiveIntensity));
+      },
+      revert: async () => {
+        load.setRate(loadRate);
+        await postChaos(fetchFn, portOf.get(target), {}); // an empty body clears the fault
+      },
+      stopRecording: async () => {
+        await load.stop();
+        await poller.stop();
+      },
+      // Only a tick tagged RECOVERY counts: a tick that began during REVERT but probed after the
+      // fault cleared would otherwise end RECOVERY with no RECOVERY samples recorded.
+      allHealthy: () =>
+        latestTick.length > 0 &&
+        latestTick.every((s) => s.phase === PHASES.RECOVERY && s.state === 'HEALTHY'),
+    });
+  } catch (err) {
+    await store.update(experimentId, { phase: PHASES.ABORTED, status: 'failed', endedAt: new Date() });
+    throw err;
+  }
 
   const done = (async () => {
     let runError = null;

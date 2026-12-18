@@ -5,7 +5,14 @@ import { analyzerRouter, experimentRouter } from '../api/routes.js';
 export function apiRouter(config, deps = {}) {
   const router = Router();
   router.use('/health', healthRouter());
-  router.use('/', analyzerRouter({ servicesPath: config.servicesPath, store: deps.snapshotStore }));
+  router.use(
+    '/',
+    analyzerRouter({
+      servicesPath: config.servicesPath,
+      store: deps.snapshotStore,
+      experiments: deps.experimentStore,
+    }),
+  );
   router.use(
     '/',
     experimentRouter({

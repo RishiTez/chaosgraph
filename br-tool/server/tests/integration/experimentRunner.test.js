@@ -212,3 +212,24 @@ test('computeObserved: only services worse in HOLD than in BASELINE', () => {
   );
   assert.throws(() => computeObserved([s('HOLD', 'a', 'BROKEN')]), /unknown state/);
 });
+
+test('a poller that cannot be built leaves the experiment failed, not running', async () => {
+  const store = memoryStore();
+  await assert.rejects(
+    startExperiment({
+      target: 'b',
+      faultType: 'kill',
+      ...timing,
+      pollIntervalMs: 80,
+      analyze: () => ({ graph, cycles: [] }),
+      targets: [{ name: 'b', port: ports.b, softDeps: [] }],
+      gatewayUrl: `http://127.0.0.1:${ports.b}`,
+      store,
+    }),
+    /timeoutMs/,
+  );
+  const [saved] = store.docs.values();
+  assert.equal(saved.status, 'failed');
+  assert.equal(saved.phase, 'ABORTED');
+  assert.ok(saved.endedAt);
+});

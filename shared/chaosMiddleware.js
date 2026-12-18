@@ -9,6 +9,7 @@
 // nothing else in this file changes.
 
 import express from 'express';
+import { INJECTED_LOSS } from './health.js';
 
 export const DEFAULT_TTL_SEC = 60;
 
@@ -91,11 +92,12 @@ export const faultHandlers = {
   packetLoss: {
     defaultIntensity: 0.5,
     validateIntensity: (v) => isFiniteNumber(v) && v >= 0 && v <= 1,
-    apply({ req, next, fault, random }) {
+    apply({ req, res, next, fault, random }) {
       if (random() >= fault.intensity) {
         next();
         return;
       }
+      res[INJECTED_LOSS] = true; // mountHealth counts it as an error when the connection closes
       if (random() < 0.5) req.socket.destroy();
       // else: hang. Neither respond nor call next().
     },
