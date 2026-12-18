@@ -173,10 +173,21 @@ Without `MONGO_URI`, the two Mongo-backed test files fail with a clear message a
 
 ## How Code0 was used
 
-<!-- To be filled in by the author from real use: 3 to 5 activities. -->
+### Activity 1: Plan and implement a design
 
-### Activity 1
+I used Code0 to implement a piece of code that I had designed. I like how it asks me questions while creating the plan, which keeps design gaps to a minimum. Approving the plan and running tasks with coffee mode is a nice touch for controlled environments.
 
-### Activity 2
+### Activity 2: Write test cases
 
-### Activity 3
+I follow a TDD approach: write the test cases first, watch them fail, then write the minimal code to make them pass. With Code0, this process was automatic.
+
+### Activity 3: Code analysis
+
+Once the code was written, I asked Code0 what could break it. It gave me a number of cases, such as `NaN` and `0` being accepted as valid inputs that could break the system. This helped me fix the code immediately.
+
+### Problems faced while using Code0
+
+- **Discrepancy in commit history:** the agent's messages said none of the code was committed, while `git log` showed that it was.
+- **Default branch across sessions:** instead of selecting a working branch for every session, a global setting for a default branch would be much appreciated.
+- **Opening new plans automatically:** when a new plan is ready for review, it would be better if the tasks pane opened it automatically.
+- **Auto-closing new sessions:** if the prompt box has any content, it would be better not to close that session automatically.
