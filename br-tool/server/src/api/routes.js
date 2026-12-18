@@ -1,9 +1,6 @@
 import path from 'node:path';
 import { Router } from 'express';
-import { scanServices } from '../analyzer/scanServices.js';
-import { buildGraph } from '../core/buildGraph.js';
-import { findCycles } from '../core/findCycles.js';
-import { computeDrift } from '../core/computeDrift.js';
+import { buildSnapshot, withObserved } from '../analyzer/buildSnapshot.js';
 import { inferEdgeType } from '../core/inferEdgeType.js';
 import { killObservations } from '../core/killObservations.js';
 import mongoose from 'mongoose';
@@ -31,15 +28,12 @@ async function observedEdges(experiments, edges) {
     .map((e) => ({ ...e, source: 'observed' }));
 }
 
-// Edge type used for a code edge that has no manifest entry. Code carries no hard/soft intent;
-// assuming hard is the conservative choice (it can only raise a cycle to "error", never hide one).
-const UNDECLARED_TYPE = 'hard';
-
 const toResponse = ({ edges, cycles, drift, createdAt }) => ({ edges, cycles, drift, createdAt });
 const wrap = (fn) => (req, res, next) => fn(req, res).catch(next);
 
 /**
- * Analyzer routes. Handlers stay thin: scanning, graph building, cycles and drift are delegated.
+ * Analyzer routes. Handlers stay thin: scanning, graph building, cycles and drift are delegated
+ * to buildSnapshot and withObserved.
  * In: {servicesPath, store?, experiments?}. store is {save(doc) -> doc, latest() -> doc | null};
  * experiments is {list(), samples(id)}, the past runs observed edges are inferred from.
  * Observed edges feed drift and the snapshot only, never cycle detection.
@@ -59,39 +53,10 @@ export function analyzerRouter({ servicesPath, store = mongoStore, experiments =
       if (req.body !== undefined && Object.keys(req.body).length > 0) {
         throw new HttpError(400, 'POST /analyze takes no request body');
       }
-      const { codeEdges, manifestEdges } = scanServices(servicesDir);
-
-      const manifestType = new Map(manifestEdges.map((e) => [`${e.from}->${e.to}`, e.type]));
-      const codeTyped = codeEdges.map((e) => ({
-        ...e,
-        type: manifestType.get(`${e.from}->${e.to}`) ?? UNDECLARED_TYPE,
-      }));
-
-      // Union of both sources, one dependency per pair; buildGraph validates and sorts it.
-      const merged = new Map();
-      for (const e of [...manifestEdges, ...codeTyped]) merged.set(`${e.from}->${e.to}`, e);
-      const names = new Set();
-      for (const e of merged.values()) {
-        names.add(e.from);
-        names.add(e.to);
-      }
-      const graph = buildGraph(
-        [...names].map((name) => ({
-          name,
-          dependsOn: [...merged.values()]
-            .filter((e) => e.from === name)
-            .map((e) => ({ service: e.to, type: e.type })),
-        })),
-      );
-
-      const observed = await observedEdges(experiments, graph.edges);
-
-      const saved = await store.save({
-        edges: [...manifestEdges, ...codeTyped, ...observed].map(({ from, to, type, source }) => ({ from, to, type, source })),
-        cycles: findCycles(graph),
-        drift: computeDrift(codeEdges, manifestEdges, observed),
-        createdAt: new Date(),
-      });
+      const snapshot = buildSnapshot(servicesDir);
+      const observed = await observedEdges(experiments, snapshot.graph.edges);
+      const { edges, cycles, drift } = withObserved(snapshot, observed);
+      const saved = await store.save({ edges, cycles, drift, createdAt: new Date() });
       res.status(201).json(toResponse(saved));
     }),
   );

@@ -10,10 +10,12 @@
   "scripts": {
     "start": "node src/server.js",
     "dev": "node --watch --env-file-if-exists=.env src/server.js",
-    "test": "node --test"
+    "test": "node --test",
+    "mcp": "node src/mcp/index.js"
   },
   "dependencies": {
     "@chaosgraph/shared": "*",
+    "@modelcontextprotocol/sdk": "^1.32.3",
     "acorn": "^8.19.2",
     "acorn-walk": "^8.3.5",
     "cors": "^2.8.6",
@@ -21,7 +23,8 @@
     "helmet": "^9.0.0",
     "mongoose": "^8.9.0",
     "react": "^18.3.1",
-    "react-dom": "^18.3.1"
+    "react-dom": "^18.3.1",
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "supertest": "^7.3.2"

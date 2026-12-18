@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "chaosgraph": {
+      "command": "node",
+      "args": ["br-tool/server/src/mcp/index.js"]
+    }
+  }
+}
