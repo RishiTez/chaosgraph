@@ -66,19 +66,15 @@ Requirements: Node.js 20 or newer, and a MongoDB you can reach (local or Atlas).
 npm install
 ```
 
-**1. Start the shop** (8 services on ports 4000 to 4007; Ctrl+C stops them all):
+**Start everything** (the 8 shop services on ports 4000 to 4007, then the BR tool's API and UI on port 4100; Ctrl+C stops them all):
 
 ```sh
-npm run shop
+npm start
 ```
 
-**2. Start the BR tool** in a second terminal (API and UI on port 4100):
+MongoDB must already be running; the script does not start or stop it. It connects to `mongodb://127.0.0.1:27017/chaosgraph` unless you set `MONGO_URI` or create `br-tool/server/.env`. To run only the shop, use `npm run shop`.
 
-```sh
-MONGO_URI=mongodb://127.0.0.1:27017/chaosgraph npm start --workspace @chaosgraph/br-server
-```
-
-Then open <http://localhost:4100>. `MONGO_URI` is required; the server refuses to start without it. Other settings are in `br-tool/server/.env.example` (`PORT`, `CORS_ORIGINS`, `SERVICES_PATH`) and can also be set through `POLL_INTERVAL_MS`, `BASELINE_MS`, `HOLD_MS` and `RECOVERY_MAX_MS`.
+Then open <http://localhost:4100>. Other settings are in `br-tool/server/.env.example` (`PORT`, `CORS_ORIGINS`, `SERVICES_PATH`) and can also be set through `POLL_INTERVAL_MS`, `BASELINE_MS`, `HOLD_MS` and `RECOVERY_MAX_MS`.
 
 In the UI:
 

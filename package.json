@@ -13,6 +13,7 @@
     "br-tool/client"
   ],
   "scripts": {
+    "start": "node scripts/start.js",
     "test": "npm test --workspace @chaosgraph/shared",
     "shop": "node scripts/shop.js",
     "test:shop": "node --test scripts/test/shop.smoke.test.js"
