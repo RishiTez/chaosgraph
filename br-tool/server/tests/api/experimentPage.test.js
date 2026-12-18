@@ -10,7 +10,7 @@ const require = createRequire(import.meta.url);
 globalThis.React = require('react');
 const { renderToStaticMarkup } = require('react-dom/server');
 const clientUrl = (p) => pathToFileURL(fileURLToPath(new URL(`../../../client/src/${p}`, import.meta.url))).href;
-const { createRunController, ExperimentView, latestStates, buildStartBody, isRunning } = await import(
+const { createRunController, ExperimentPage, ExperimentView, latestStates, buildStartBody, isRunning } = await import(
   clientUrl('pages/ExperimentPage.js')
 );
 const { ApiError } = await import(clientUrl('api.js'));
@@ -156,10 +156,97 @@ test('latestStates keeps the newest sample per service', () => {
   assert.deepEqual(latestStates(undefined), {});
 });
 
+// Just enough of React's hooks to run the page component without a DOM: effects rerun when deps change.
+function mountPage(props) {
+  const real = globalThis.React;
+  const slots = [];
+  let tree;
+  const render = (next) => {
+    let i = 0;
+    const effects = [];
+    globalThis.React = {
+      createElement: real.createElement,
+      useRef: (v) => (slots[i++] ??= { current: v }),
+      useState(v) {
+        const slot = (slots[i++] ??= { value: v });
+        return [slot.value, (n) => (slot.value = typeof n === 'function' ? n(slot.value) : n)];
+      },
+      useEffect(fn, deps) {
+        const slot = (slots[i++] ??= {});
+        if (!slot.deps || deps.some((d, k) => d !== slot.deps[k])) effects.push(fn);
+        slot.deps = deps;
+      },
+    };
+    try {
+      tree = ExperimentPage(next);
+      effects.forEach((fn) => fn());
+      i = 0;
+      tree = ExperimentPage(next); // pick up state set by the effects
+    } finally {
+      globalThis.React = real;
+    }
+    return tree.props;
+  };
+  return { render: (over = {}) => render({ ...props, ...over }) };
+}
+const settle = () => new Promise((resolve) => setImmediate(resolve));
+const noGraph = () => new ApiError('No graph snapshot yet; run POST /analyze first', 404);
+
+test('a graph passed to the page replaces the missing or stale one and clears the error', async () => {
+  const page = mountPage({
+    api: {
+      getGraph: async () => {
+        throw noGraph();
+      },
+    },
+  });
+  page.render();
+  await settle();
+  assert.match(page.render().state.error.message, /No graph snapshot yet/);
+
+  const first = page.render({ graph: { edges } });
+  assert.equal(first.state.error, null);
+  assert.deepEqual(first.state.nodes, [...services].sort());
+  first.onChange({ target: 'cache' });
+
+  const retyped = edges.map((e) => (e.from === 'cart' && e.to === 'payment' ? E('cart', 'payment', 'soft') : e));
+  const second = page.render({ graph: { edges: retyped } });
+  assert.deepEqual(second.state.edges, retyped);
+  assert.equal(second.form.target, 'cache', 'selected target is kept');
+});
+
+test('a new graph leaves a running experiment alone', async () => {
+  const samples = snapshot(1000, { cache: 'DOWN' });
+  const c = createRunController({
+    api: {
+      startExperiment: async () => ({ id: 'x' }),
+      getExperiment: async () => ({ _id: 'x', phase: 'HOLD', samples }),
+    },
+    autoPoll: false,
+  });
+  await c.start({ target: 'cache', faultType: 'kill', intensity: '' });
+  const before = c.getState();
+  c.setGraph({ edges });
+  const after = c.getState();
+  for (const key of ['experimentId', 'experiment', 'samples', 'busy']) assert.equal(after[key], before[key], key);
+  assert.equal(isRunning(after), true);
+});
+
+test('a late reply to the first graph load cannot overwrite a newer graph', async () => {
+  let fail;
+  const c = createRunController({ api: { getGraph: () => new Promise((_, reject) => (fail = reject)) }, autoPoll: false });
+  const loading = c.loadGraph();
+  c.setGraph({ edges });
+  fail(noGraph());
+  await loading;
+  assert.equal(c.getState().error, null);
+  assert.deepEqual(c.getState().edges, edges);
+});
+
 test('the page module is served to the browser and mounted by main.js', async () => {
   const app = createApp(loadConfig({ NODE_ENV: 'test', PORT: '0' }), {
     experimentStore: { list: async () => [], get: async () => null, samples: async () => [] },
   });
   assert.equal((await request(app).get('/src/pages/ExperimentPage.js')).status, 200);
-  assert.match((await request(app).get('/src/main.js')).text, /ExperimentPage/);
+  assert.match((await request(app).get('/src/main.js')).text, /h\(ExperimentPage, \{ graph: snapshot \}\)/);
 });

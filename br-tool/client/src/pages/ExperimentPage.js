@@ -53,14 +53,15 @@ export function buildStartBody({ target, faultType, intensity }) {
 
 /**
  * Run lifecycle. In: {api, intervalMs?, autoPoll?}. api has getGraph, startExperiment,
- * getExperiment, abort (same shapes as ../api.js). Out: {getState, subscribe, loadGraph, start,
- * abort, poll, dispose}. State: {edges, nodes, experimentId, experiment, samples, error, busy}.
+ * getExperiment, abort (same shapes as ../api.js). Out: {getState, subscribe, loadGraph, setGraph,
+ * start, abort, poll, dispose}. State: {edges, nodes, experimentId, experiment, samples, error, busy}.
  * Server error messages (the 409 hard-cycle block included) land in state.error unchanged.
  */
 export function createRunController({ api = realApi, intervalMs = 1000, autoPoll = true } = {}) {
   let state = { edges: [], nodes: [], experimentId: null, experiment: null, samples: [], error: null, busy: false };
   let timer = null;
   let disposed = false;
+  let graphVersion = 0; // bumped by setGraph so an older loadGraph reply cannot overwrite it
   const listeners = new Set();
 
   const set = (patch) => {
@@ -76,6 +77,9 @@ export function createRunController({ api = realApi, intervalMs = 1000, autoPoll
     stopTimer();
     timer = setTimeout(poll, intervalMs);
   };
+
+  // Replaces only the graph (and any graph error); the run's state is left alone.
+  const applyGraph = (graph) => set({ edges: graph.edges ?? [], nodes: nodesFromEdges(graph.edges), error: null });
 
   async function poll() {
     const id = state.experimentId;
@@ -100,12 +104,17 @@ export function createRunController({ api = realApi, intervalMs = 1000, autoPoll
       return () => listeners.delete(fn);
     },
     async loadGraph() {
+      const version = graphVersion;
       try {
         const graph = await api.getGraph();
-        set({ edges: graph.edges ?? [], nodes: nodesFromEdges(graph.edges), error: null });
+        if (version === graphVersion) applyGraph(graph);
       } catch (error) {
-        set({ error });
+        if (version === graphVersion) set({ error });
       }
+    },
+    setGraph(graph) {
+      graphVersion += 1;
+      applyGraph(graph);
     },
     async start(form) {
       if (state.busy || (state.experimentId !== null && !isTerminal(state.experiment))) return false;
@@ -227,7 +236,8 @@ export function ExperimentView({ state, form, onChange, onStart, onAbort }) {
   );
 }
 
-export function ExperimentPage({ api = realApi, intervalMs = 1000 } = {}) {
+// graph is an optional GraphSnapshot {edges} from the parent; a new object replaces the shown graph.
+export function ExperimentPage({ graph = null, api = realApi, intervalMs = 1000 } = {}) {
   const { useState, useEffect, useRef } = globalThis.React;
   const ref = useRef(null);
   if (ref.current === null) ref.current = createRunController({ api, intervalMs });
@@ -242,6 +252,9 @@ export function ExperimentPage({ api = realApi, intervalMs = 1000 } = {}) {
       controller.dispose();
     };
   }, [controller]);
+  useEffect(() => {
+    if (graph) controller.setGraph(graph);
+  }, [controller, graph]);
   return h(ExperimentView, {
     state,
     form,
