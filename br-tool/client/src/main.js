@@ -60,7 +60,7 @@ function App() {
           h(ResiliencePanel, { experiment: latest }),
         )
       : null,
-    h(ExperimentList, list),
+    h('section', null, h('h2', null, 'Experiment history'), h(ExperimentList, list)),
   );
 }
 

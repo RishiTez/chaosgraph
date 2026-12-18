@@ -12,7 +12,7 @@ export function ExperimentList({ experiments, error }) {
   if (experiments.length === 0) return h('p', null, 'No experiments yet.');
   return h(
     'ul',
-    null,
+    { className: 'experiment-list' },
     experiments.map((e) =>
       h('li', { key: e._id }, `${e.target} ${e.faultType} (${e.intensity}) - ${e.phase} / ${e.status}`),
     ),
