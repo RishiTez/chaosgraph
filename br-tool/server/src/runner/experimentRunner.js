@@ -331,12 +331,20 @@ export async function startExperiment({ target, faultType, intensity, ttlSec, ..
     .filter((s) => predictedStates[s].state === 'DEGRADED' || predictedStates[s].state === 'DOWN')
     .sort();
 
+  if (ttlSec !== undefined && ttlSec * 1000 <= durations.hold) {
+    throw new TypeError('startExperiment: ttlSec must outlast the hold phase');
+  }
   const faultTtlSec = ttlSec ?? Math.ceil(durations.hold / 1000) + DEFAULT_TTL_MARGIN_SEC;
   const created = await store.create({
     target,
     faultType,
     intensity: effectiveIntensity,
     ttlSec: faultTtlSec,
+    durations: {
+      baselineSec: durations.baseline / 1000,
+      holdSec: durations.hold / 1000,
+      recoveryMaxSec: durations.recoveryMax / 1000,
+    },
     phase: PHASES.IDLE,
     status: 'running',
     startedAt: new Date(),

@@ -9,6 +9,7 @@ import { GraphSnapshot, Experiment, Sample } from '../models/index.js';
 import { FAULT_TYPES } from '../models/experiment.js';
 import { startExperiment, ExperimentBlockedError } from '../runner/experimentRunner.js';
 import { loadTargets } from '../runner/healthPoller.js';
+import { DURATION_LIMITS_SEC, DURATION_KEYS } from '../config/durationLimits.js';
 import { HttpError } from '../middleware/httpError.js';
 
 // Default persistence: the GraphSnapshot model. Injectable so the route can be tested without Mongo.
@@ -107,12 +108,27 @@ const mongoExperimentStore = {
 
 const ZERO_TO_ONE_FAULTS = new Set(['fault-injection', 'packet-loss']);
 
-// Validates the POST /experiments body. Returns {target, faultType, intensity?} or throws 400.
+// Validates the optional per-run durations. Returns only the given ones, in ms, keyed for the runner.
+function parseDurations(fields) {
+  const out = {};
+  for (const [field, key] of Object.entries(DURATION_KEYS)) {
+    const value = fields[field];
+    if (value === undefined) continue;
+    const { min, max } = DURATION_LIMITS_SEC[field];
+    if (!Number.isInteger(value) || value < min || value > max) {
+      throw new HttpError(400, `${field} must be a whole number of seconds between ${min} and ${max}`);
+    }
+    out[key] = value * 1000;
+  }
+  return out;
+}
+
+// Validates the POST /experiments body. Returns {target, faultType, intensity?, durations} or throws 400.
 function parseStartBody(body, knownTargets) {
   if (body === null || typeof body !== 'object' || Array.isArray(body)) {
     throw new HttpError(400, 'Request body must be a JSON object');
   }
-  const { target, faultType, intensity, ...extra } = body;
+  const { target, faultType, intensity, baselineSec, holdSec, recoveryMaxSec, ...extra } = body;
   const unknownKeys = Object.keys(extra);
   if (unknownKeys.length > 0) throw new HttpError(400, `Unknown field(s): ${unknownKeys.join(', ')}`);
   if (typeof target !== 'string' || !knownTargets.includes(target)) {
@@ -129,7 +145,7 @@ function parseStartBody(body, knownTargets) {
       throw new HttpError(400, `intensity for ${faultType} must be between 0 and 1`);
     }
   }
-  return { target, faultType, intensity };
+  return { target, faultType, intensity, durations: parseDurations({ baselineSec, holdSec, recoveryMaxSec }) };
 }
 
 /**
@@ -137,7 +153,9 @@ function parseStartBody(body, knownTargets) {
  * In: {servicesPath, durations, store?, runOptions?}. runOptions are extra startExperiment
  * dependencies (targets, analyze, gatewayUrl, fetchFn, ...), for tests. store is
  * {create, update, insertSamples, list, get(id), samples(id)}.
- * POST /experiments            {target, faultType, intensity?} -> 202 {id}
+ * GET  /experiment-defaults    -> 200 {defaults: {baselineSec, holdSec, recoveryMaxSec}, limits}
+ * POST /experiments            {target, faultType, intensity?, baselineSec?, holdSec?,
+ *                               recoveryMaxSec?} -> 202 {id}
  *                              400 bad input; 409 hard cycle or a run already active.
  * GET  /experiments            -> 200 [experiment]
  * GET  /experiments/:id        -> 200 experiment + samples; 404 unknown id.
@@ -158,7 +176,7 @@ export function experimentRouter({ servicesPath, durations, pollIntervalMs, stor
     '/experiments',
     wrap(async (req, res) => {
       const targets = runOptions.targets ?? loadTargets(servicesDir);
-      const input = parseStartBody(req.body, targets.map((t) => t.name));
+      const { durations: overrides, ...input } = parseStartBody(req.body, targets.map((t) => t.name));
       if (active) throw new HttpError(409, `Experiment ${active.id} is already running`);
       active = { id: null }; // reserve the slot while the pre-check runs
       let run;
@@ -166,7 +184,7 @@ export function experimentRouter({ servicesPath, durations, pollIntervalMs, stor
         run = await startExperiment({
           ...input,
           servicesDir,
-          durations,
+          durations: { ...durations, ...overrides },
           pollIntervalMs,
           store,
           ...runOptions,
@@ -187,6 +205,13 @@ export function experimentRouter({ servicesPath, durations, pollIntervalMs, stor
       res.status(202).json({ id: handle.id });
     }),
   );
+
+  router.get('/experiment-defaults', (_req, res) => {
+    const defaults = Object.fromEntries(
+      Object.entries(DURATION_KEYS).map(([field, key]) => [field, durations[key] / 1000]),
+    );
+    res.json({ defaults, limits: DURATION_LIMITS_SEC });
+  });
 
   router.get(
     '/experiments',

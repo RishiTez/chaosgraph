@@ -70,7 +70,7 @@ Soft dependencies must have a real fallback in code (for example browse returns 
 
 ### 3.2 Chaos Monkey (lives inside the BR tool's runner)
 
-Faults are applied by the target service's chaos middleware and auto-expire (default TTL 60 s):
+Faults are applied by the target service's chaos middleware and auto-expire. A run sets the TTL to its HOLD duration plus 10 s; `/chaos` called without `ttlSec` uses 60 s.
 
 | Fault | Behavior | Intensity |
 |---|---|---|
@@ -85,6 +85,8 @@ Experiment state machine:
 IDLE > BASELINE (10 s) > INJECT > HOLD (30 s) > REVERT > RECOVERY (until all HEALTHY or 30 s) > DONE
 any phase can go to ABORTED
 ```
+
+The durations shown are the recommended defaults (overridable with `BASELINE_MS`, `HOLD_MS`, `RECOVERY_MAX_MS`). Each run may override them in whole seconds: baseline 5 to 300, hold 5 to 600, maximum recovery 5 to 600 (`config/durationLimits.js`). INJECT is a single call and has no duration.
 
 - REVERT runs in a `finally` path, so a crash or abort never leaves a fault active.
 - Recording starts at BASELINE and stops at the end of RECOVERY.
@@ -162,7 +164,7 @@ Kill X and watch each caller: caller goes DOWN -> hard edge; caller goes DEGRADE
 
 ## 5. Data model (MongoDB, BR tool only)
 
-- `Experiment {_id, target, faultType, intensity, ttlSec, phase, status, startedAt, endedAt, predicted: [service], observed: [service]}`
+- `Experiment {_id, target, faultType, intensity, ttlSec, durations: {baselineSec, holdSec, recoveryMaxSec}, phase, status, startedAt, endedAt, predicted: [service], observed: [service]}`
 - `Sample {experimentId, phase, service, t, state, errorRate, p95Ms}`
 - `GraphSnapshot {edges: [{from, to, type, source: code|manifest|observed}], cycles, drift, createdAt}`
 
@@ -193,7 +195,8 @@ Graph shape passed to core: `{nodes: [name], edges: [{from, to, type}], groups: 
 |---|---|---|
 | GET | `/graph` | latest GraphSnapshot with cycles and drift |
 | POST | `/analyze` | run the analyzer, store a new GraphSnapshot |
-| POST | `/experiments` | `{target, faultType, intensity}` -> start a run (409 if a hard cycle exists or a run is active) |
+| GET | `/experiment-defaults` | default phase durations and their limits |
+| POST | `/experiments` | `{target, faultType, intensity, baselineSec?, holdSec?, recoveryMaxSec?}` -> start a run (409 if a hard cycle exists or a run is active) |
 | GET | `/experiments` | list |
 | GET | `/experiments/:id` | experiment with samples, predicted and observed |
 | POST | `/experiments/:id/abort` | abort; REVERT still runs |
