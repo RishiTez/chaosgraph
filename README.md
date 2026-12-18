@@ -60,7 +60,7 @@ AGENTS.md               design decisions (the source of truth)
 
 ## Run it
 
-Requirements: Node.js 20 or newer, and a MongoDB you can reach (local or Atlas).
+Requirements: Node.js 20 or newer, and MongoDB (installed locally, or a reachable server such as Atlas).
 
 ```sh
 npm install
@@ -72,7 +72,7 @@ npm install
 npm start
 ```
 
-MongoDB must already be running; the script does not start or stop it. It connects to `mongodb://127.0.0.1:27017/chaosgraph` unless you set `MONGO_URI` or create `br-tool/server/.env`. To run only the shop, use `npm run shop`.
+If something is already listening on port 27017, the script uses that MongoDB and leaves it running. Otherwise it starts `mongod` itself (it must be on your `PATH`), keeps the data in `.mongo-data/`, and stops it on exit. To use a different database, set `MONGO_URI` or create `br-tool/server/.env`; the script then starts no MongoDB. To run only the shop, use `npm run shop`.
 
 Then open <http://localhost:4100>. Other settings are in `br-tool/server/.env.example` (`PORT`, `CORS_ORIGINS`, `SERVICES_PATH`) and can also be set through `POLL_INTERVAL_MS`, `BASELINE_MS`, `HOLD_MS` and `RECOVERY_MAX_MS`.
 
