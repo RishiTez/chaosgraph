@@ -10,6 +10,8 @@ It does this by comparing three views of the same dependency graph:
 
 The repository holds a dummy shop (8 real Express processes) and the blast-radius (BR) tool that attacks it: it injects a fault, watches the shop's health every second, and compares the observed damage with the damage it predicted from the graph.
 
+**Documentation:** [rishitez.github.io/chaosgraph](https://rishitez.github.io/chaosgraph/) (architecture, every module, the HTTP API and the tests).
+
 **Contents:** [Features](#features-and-functionality) · [Technologies](#technologies-used) · [Architecture](#application-architecture) · [Setup](#setup-and-installation) · [Running](#running-the-application) · [Screenshots and demo](#screenshots-and-demonstration) · [AI development experience](#ai-development-experience) · [Code0 tasks](#tasks-where-code0-was-used) · [Known limits](#known-limits)
 
 ## Features and functionality
